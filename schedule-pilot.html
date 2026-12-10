@@ -3843,11 +3843,32 @@ async function postBookingCard(student, newSessions, extra){
       const val = (row && row.value) || { cards:[], events:[] };
       val.cards = val.cards || []; val.cards.push(card);
       const ts = new Date().toISOString();
-      if(!row){ const { error } = await supabaseClient.from('app_data').insert({ id:TALK_KEY, value:val, updated_at:ts }); if(!error) return; continue; }
+      if(!row){ const { error } = await supabaseClient.from('app_data').insert({ id:TALK_KEY, value:val, updated_at:ts }); if(!error){ pushBookingCard(card); return; } continue; }
       const { data: up } = await supabaseClient.from('app_data').update({ value:val, updated_at:ts }).eq('id', TALK_KEY).eq('updated_at', row.updated_at).select('updated_at');
-      if(up && up.length) return;
+      if(up && up.length){ pushBookingCard(card); return; }
     }
   }catch(e){ console.error('업무톡 카드 보내기 실패', e); }
+}
+// ★ 담당 선생님 휴대폰으로 알림 (업무톡에서 '휴대폰 알림 켜기'를 한 기기만)
+async function pushBookingCard(card){
+  try{
+    const ids = card.teachers.filter(id=>{ const t=data.teachers.find(x=>x.id===id); return t && !t.retired && t.role!=='manager'; });
+    if(!ids.length) return;
+    const { data: row } = await supabaseClient.from('app_data').select('value').eq('id', 'push-subs-pilot-v1').maybeSingle();
+    const subs = (row && row.value && row.value.subs) || [];
+    const s0 = card.slots[0], p = s0 ? parseYMD(s0.date) : null;
+    const body = `${ids.map(teacherName).join('·')} 선생님 · ${s0?`${p.m}/${p.d}(${DAYN[weekdayOf(s0.date)]}) ${hourKo(s0.h)}부터 `:''}${card.count||card.slots.length}회`;
+    const items = [];
+    ids.forEach(id=> subs.filter(x=>x.who===id).forEach(x=> items.push({ sub:{ endpoint:x.endpoint, keys:x.keys },
+      payload:{ title:`📅 새 예약 · ${card.student}`, body, tag:card.id, url:`talk-pilot.html?teacher=${encodeURIComponent(id)}#card-${card.id}` } })));
+    if(!items.length) return;
+    const { data: res } = await supabaseClient.functions.invoke('send-push', { body:{ items } });
+    const dead = ((res&&res.results)||[]).filter(r=>r.status===404||r.status===410).map(r=>r.endpoint);
+    if(dead.length){
+      const { data: r2 } = await supabaseClient.from('app_data').select('value, updated_at').eq('id', 'push-subs-pilot-v1').maybeSingle();
+      if(r2){ r2.value.subs = (r2.value.subs||[]).filter(x=>!dead.includes(x.endpoint)); await supabaseClient.from('app_data').update({ value:r2.value, updated_at:new Date().toISOString() }).eq('id','push-subs-pilot-v1').eq('updated_at', r2.updated_at); }
+    }
+  }catch(e){ console.warn('알림 보내기 실패', e); }
 }
 
 loadData();

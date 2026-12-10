@@ -3,6 +3,12 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<link rel="manifest" href="talk-manifest.webmanifest">
+<link rel="apple-touch-icon" href="talk-icon-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="업무톡">
+<meta name="theme-color" content="#16A34A">
 <title>Arte 업무톡 · 시범판</title>
 <style>
   :root{
@@ -290,11 +296,15 @@
   .st-exc{color:var(--red); font-weight:700;}
   .st-last{font-size:12px; color:var(--muted,#888); margin-top:2px;}
   .st-all{margin-top:6px; font-size:12.5px; color:#555;} .st-all summary{cursor:pointer; color:#555;} .st-all div{padding:2px 0 2px 8px;}
+  .lockbtn.on{background:#DCFCE7; border-color:#86EFAC;}
+  .pbox{background:#F3F4F6; border-radius:10px; padding:12px 14px; font-size:13.5px; line-height:1.6;} .pbox ol{margin:6px 0 0; padding-left:20px;}
+  .pbox.warn{background:#FEF3C7;} .pbox.ok{background:#DCFCE7;}
+  .card.flash{box-shadow:0 0 0 3px #16A34A; transition:box-shadow .3s;}
 </style>
 </head>
 <body>
 <div class="shell" id="shell">
-  <div class="pilot">🧪 <b>시범판</b> · 지금 쓰시는 스케줄 매니저와는 별개예요. 의견은 댓글이나 운영팀에게 알려주세요. <button class="lockbtn" onclick="authClear(LINK_T||'admin'); location.reload();">🔒 잠그기</button></div>
+  <div class="pilot">🧪 <b>시범판</b> · 지금 쓰시는 스케줄 매니저와는 별개예요. 의견은 댓글이나 운영팀에게 알려주세요. <button class="lockbtn" onclick="authClear(LINK_T||'admin'); location.reload();">🔒 잠그기</button><button class="lockbtn" id="pushBtn" style="display:none; margin-right:6px">📳 휴대폰 알림</button></div>
   <div class="cols">
     <div class="feedcol">
       <header id="hdr">
@@ -333,7 +343,8 @@ const sb = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const SCHED_KEY = 'academy-data-pilot-v1', TALK_KEY = 'talk-pilot-v1';
 const ADMIN_PIN = '258066';
 // ★ 로그인 유지 (시범판 업무톡 ↔ 스케줄 매니저 공용, 이 기기에서 12시간)
-const AUTH_KEY = 'arte-pilot-auth-v1', AUTH_HOURS = 12;
+const IS_APP = (window.matchMedia && matchMedia('(display-mode: standalone)').matches) || navigator.standalone===true;
+const AUTH_KEY = 'arte-pilot-auth-v1', AUTH_HOURS = IS_APP ? 24*30 : 12;   // 홈 화면 앱으로 열면 30일 유지
 function authGet(who){ try{ const a=JSON.parse(localStorage.getItem(AUTH_KEY)||'{}')[who]; if(!a || Date.now()-a.at > AUTH_HOURS*3600e3) return null; return a.pin; }catch(e){ return null; } }
 function authSet(who,pin){ try{ const a=JSON.parse(localStorage.getItem(AUTH_KEY)||'{}'); a[who]={ pin:String(pin), at:Date.now() }; localStorage.setItem(AUTH_KEY, JSON.stringify(a)); }catch(e){} }
 function authClear(who){ try{ const a=JSON.parse(localStorage.getItem(AUTH_KEY)||'{}'); delete a[who]; localStorage.setItem(AUTH_KEY, JSON.stringify(a)); }catch(e){} }
@@ -710,7 +721,7 @@ function cardHtml(c){
     const rc = c.receipt ? `(현영${c.receipt==='O'?'o':'x'})` : '';
     const methodTxt = c.method==='분할' ? `분할${c.split?'('+esc(c.split)+')':''}` : c.method;
     const r = payShow(c);
-    return `<div class="card slim ${unread?'unread':''}">
+    return `<div id="card-${c.id}" class="card slim ${unread?'unread':''}">
       <div class="top"><span class="badge ${T.cls}">결제</span><b class="stu" data-stu="${esc(c.student)}">${esc(c.student)}</b>
         ${isAdmin()&&c.noCopy?'<span class="nocopy">복사X</span>':''}${time}</div>
       <div class="ptab-wrap"><table class="ptab"><tr>${PAY_SHOW.map(h=>`<th>${h}</th>`).join('')}</tr>
@@ -729,7 +740,7 @@ function cardHtml(c){
       ['수업시간', slotTableHtml(c)],
       (c.note||d.specialNotes) ? ['특이사항', `<span class="pre big-note">${esc(c.note||d.specialNotes)}</span>`] : null,
     ].filter(Boolean);
-    return `<div class="card big ${unread?'unread':''}">
+    return `<div id="card-${c.id}" class="card big ${unread?'unread':''}">
       ${src}
       <div class="top"><span class="badge ${T.cls}">예약</span><span class="stu big" data-stu="${esc(c.student)}">${esc(c.student)}</span>${time}</div>
       <table class="bk">${rows.map(([k,v])=>`<tr><th>${k}</th><td>${v}</td></tr>`).join('')}</table>
@@ -737,12 +748,12 @@ function cardHtml(c){
   }
   if(c.type==='info'){
     const tw = c.tag==='취소'?'cancel':c.tag==='일정변경'?'change':'';
-    return `<div class="card big ${unread?'unread':''}">
+    return `<div id="card-${c.id}" class="card big ${unread?'unread':''}">
       <div class="top"><span class="badge ${T.cls}">일정·안내</span><span class="tagword ${tw}">${c.tag}</span>${c.student?`<span class="stu big" data-stu="${esc(c.student)}">${esc(c.student)}</span>`:''}${time}</div>
       <div class="text">${esc(c.text)}</div>
       <div class="kv" style="margin-top:6px"><div class="k">강사</div><div class="v">${who}</div></div>${foot}</div>`;
   }
-  return `<div class="card">
+  return `<div id="card-${c.id}" class="card">
     <div class="top"><span class="badge ${T.cls}">가능시간</span><span class="stu">${PEOPLE[c.teachers[0]]}</span><span class="sub">근무시간 변경 · 운영팀만 보는 기록</span>${time}</div>
     <div class="text">${c.avail.add.map(a=>`<span class="diff-add">+ ${esc(a)}</span>`).join('\n')}${c.avail.add.length&&c.avail.del.length?'\n':''}${c.avail.del.map(a=>`<span class="diff-del">− ${esc(a)}</span>`).join('\n')}</div></div>`;
 }
@@ -759,7 +770,7 @@ function bindCards(){
   document.querySelectorAll('[data-confirm]').forEach(b=> b.onclick=()=>{ const cc=cards.find(x=>x.id===b.dataset.confirm); cc.confirms[viewer]=true; addEvent(viewer,'confirm',cc); toast('확인 처리했어요.'); render(); });
   document.querySelectorAll('[data-cm-send]').forEach(b=> b.onclick=()=>{
     const id=b.dataset.cmSend, v=document.querySelector(`[data-cm-input="${id}"]`).value.trim(); if(!v) return;
-    const cc=cards.find(x=>x.id===id); cc.comments.push({who:viewer,at:'방금',text:v}); addEvent(viewer,'comment',cc,v); render();
+    const cc=cards.find(x=>x.id===id); cc.comments.push({who:viewer,at:'방금',text:v}); addEvent(viewer,'comment',cc,v); render(); notifyComment(cc, v);
   });
   document.querySelectorAll('[data-edit]').forEach(b=> b.onclick=()=> openComposer(cards.find(x=>x.id===b.dataset.edit)));
 }
@@ -805,6 +816,7 @@ async function registerToSchedule(c){
   spTeacher = ts[0]; flashTeacher = ts[0];
   if(c.slots[0]) spMonth = c.slots[0].date.slice(0,7);
   const to = recipients(c).map(r=>PEOPLE[r]);
+  notifyCard(c,'new');
   toast(`스케줄 매니저(시범판)에 ${c.slots.length}회 등록했어요.${to.length?' '+to.join('·')+'에게 알림이 가요.':''}`);
   render();
   return true;
@@ -1110,7 +1122,7 @@ function openComposer(edit, source){
       else Object.assign(c,{ tag:rv('fTag'), student:val('fStudent')||null, text:val('fText'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) });
       (c.edits=c.edits||[]).push({at:'방금',text:`${PEOPLE[viewer]} 수정`});
       c.confirms={}; c.confirms[viewer]=true;
-      bd.classList.remove('show'); toast('수정했어요. 담당 강사에게 다시 알림이 가요.'); render(); return;
+      bd.classList.remove('show'); toast('수정했어요. 담당 강사에게 다시 알림이 가요.'); render(); notifyCard(c,'edit'); return;
     }
     if(type==='book') return saveBook();
     const ts=[...sh.querySelectorAll('.fT:checked')].map(x=>x.value);
@@ -1122,7 +1134,7 @@ function openComposer(edit, source){
       if(!val('fText')) return toast('내용을 입력해주세요.');
       Object.assign(base,{ tag:rv('fTag'), text:val('fText') });
     }
-    cards.push(base); addEvent(viewer,'post',base); bd.classList.remove('show');
+    cards.push(base); addEvent(viewer,'post',base); bd.classList.remove('show'); notifyCard(base,'new');
     const to=recipients(base).map(r=>PEOPLE[r]);
     toast(to.length?`${to.join('·')}에게 알림이 가요.`:'전체 공지로 올렸어요.'); render();
   }
@@ -1168,7 +1180,7 @@ function openComposer(edit, source){
           stu.name = st.name.trim(); stu.subjects = subs; stu.detail = { ...(stu.detail||{}), ...(st.detail||{}) }; stu.gender = st.gender;
           stu.totalSessions = d.sessions.filter(x=>x.studentId===stu.id).length;
           renumberRounds(d, stu.id); c.studentId = stu.id; return true;
-        }).then(ok=>{ if(ok){ toast('수정했어요. 스케줄 매니저(시범판)에도 반영됐어요.'); render(); } });
+        }).then(ok=>{ if(ok){ toast('수정했어요. 스케줄 매니저(시범판)에도 반영됐어요.'); render(); notifyCard(c,'edit'); } });
         sorted.forEach(p=> newSessionKeys.add(p.who+'|'+p.date+'|'+p.h));
         Object.assign(c, { student:st.name.trim(), teachers, subjects:subs, course:'', count:st.total, target:(st.detail&&st.detail.targetCompany)||'', slots:sorted,
           deposit:st.dep||'예약금만', receipt:st.rc||'X', note:(st.detail&&st.detail.specialNotes)||'', detail:st.detail||{}, gender:st.gender });
@@ -1287,7 +1299,7 @@ async function boot(){
   }
   const me = LINK_T || 'admin';
   const unlock = ()=>{ authed = true; authSet(me, need); document.getElementById('lock').style.display='none';
-    spTeacher = Object.keys(TEACHERS)[0] || null; render(); };
+    spTeacher = Object.keys(TEACHERS)[0] || null; render(); focusCard(); setupPushUI(); };
   if(!need || authGet(me) === String(need)){ unlock(); return; }
   showLock(`<b>${esc(who)} 전용</b><div class="muted" style="margin:8px 0 12px">PIN을 입력해주세요.</div>
     <input id="pinIn" type="password" inputmode="numeric" style="width:100%; border:1px solid var(--line); border-radius:8px; padding:10px; font-size:16px; text-align:center">
@@ -1298,6 +1310,160 @@ async function boot(){
   document.getElementById('pinIn').onkeydown = e=>{ if(e.key==='Enter') go(); };
   document.getElementById('pinIn').focus();
 }
+// =================== 휴대폰 알림 (웹 푸시) ===================
+const VAPID_PUBLIC = 'BKFiYELFskt1Y2AK4ycvyyVRNd96oN9a1QrMSfXERftvfJmKjj3F_a6aoJ22WTVpOKOFgfyQchIweHOggAism68';
+const PUSH_KEY = 'push-subs-pilot-v1';
+const UA = navigator.userAgent;
+const IS_IOS = /iPhone|iPad|iPod/.test(UA) || (navigator.platform==='MacIntel' && navigator.maxTouchPoints>1);
+const IN_APP = /KAKAOTALK|NAVER\(|Instagram|FBAN|FBAV|Line\/|DaumApps/i.test(UA);
+const pushSupported = ()=> 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+const isManagerId = id=> id!=='admin' && (ALL_TEACHERS[id]||{}).role==='manager';
+let swReg = null;
+async function swReady(){ if(swReg) return swReg; swReg = await navigator.serviceWorker.register('sw.js'); await navigator.serviceWorker.ready; return swReg; }
+function b64uToU8(b){ b=b.replace(/-/g,'+').replace(/_/g,'/'); while(b.length%4) b+='='; const s=atob(b); return Uint8Array.from(s,c=>c.charCodeAt(0)); }
+async function mutatePush(fn){
+  for(let i=0;i<4;i++){
+    const { data:row } = await sb.from('app_data').select('value, updated_at').eq('id', PUSH_KEY).maybeSingle();
+    const val = (row && row.value) || { subs:[] }; val.subs = val.subs||[];
+    fn(val); const ts = new Date().toISOString();
+    if(!row){ const { error } = await sb.from('app_data').insert({ id:PUSH_KEY, value:val, updated_at:ts }); if(!error) return true; continue; }
+    const { data:up } = await sb.from('app_data').update({ value:val, updated_at:ts }).eq('id', PUSH_KEY).eq('updated_at', row.updated_at).select('updated_at');
+    if(up && up.length) return true;
+  }
+  return false;
+}
+async function myPushState(){
+  if(IN_APP) return 'inapp';
+  if(!pushSupported()) return IS_IOS && !IS_APP ? 'ios-home' : 'unsupported';
+  if(IS_IOS && !IS_APP) return 'ios-home';
+  if(Notification.permission==='denied') return 'denied';
+  try{ const reg = await swReady(); const sub = await reg.pushManager.getSubscription(); return sub ? 'on' : 'off'; }catch(e){ return 'off'; }
+}
+async function enablePush(){
+  const perm = await Notification.requestPermission();
+  if(perm!=='granted'){ toast('알림이 허용되지 않았어요.'); return false; }
+  const reg = await swReady();
+  let sub = await reg.pushManager.getSubscription();
+  if(!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly:true, applicationServerKey: b64uToU8(VAPID_PUBLIC) });
+  const j = sub.toJSON();
+  const ok = await mutatePush(v=>{ v.subs = v.subs.filter(x=>x.endpoint!==j.endpoint); v.subs.push({ who:viewer, endpoint:j.endpoint, keys:j.keys, device:(IS_IOS?'iPhone':/Android/i.test(UA)?'Android':'PC'), at:new Date().toISOString() }); });
+  if(!ok){ toast('저장하지 못했어요. 다시 눌러주세요.'); return false; }
+  return true;
+}
+async function disablePush(){
+  const reg = await swReady(); const sub = await reg.pushManager.getSubscription();
+  if(sub){ const ep = sub.endpoint; await sub.unsubscribe(); await mutatePush(v=>{ v.subs = v.subs.filter(x=>x.endpoint!==ep); }); }
+}
+// list: [{ to, title, body, cardId, tag }]
+async function sendPush(list){
+  try{
+    list = list.filter(l=> l.to && !isManagerId(l.to));
+    if(!list.length) return { sent:0 };
+    const { data:row } = await sb.from('app_data').select('value').eq('id', PUSH_KEY).maybeSingle();
+    const subs = (row && row.value && row.value.subs) || [];
+    const items = [];
+    list.forEach(l=> subs.filter(s=>s.who===l.to).forEach(s=> items.push({ sub:{ endpoint:s.endpoint, keys:s.keys },
+      payload:{ title:l.title, body:l.body, tag:l.tag||l.cardId||'', url:`talk-pilot.html${l.to==='admin'?'':'?teacher='+encodeURIComponent(l.to)}${l.cardId?'#card-'+l.cardId:''}` } })));
+    if(!items.length) return { sent:0, noSubs:true };
+    const { data, error } = await sb.functions.invoke('send-push', { body:{ items } });
+    if(error){ console.warn('push error', error); return { sent:0, error }; }
+    const dead = ((data&&data.results)||[]).filter(r=>r.status===404||r.status===410).map(r=>r.endpoint);
+    if(dead.length) mutatePush(v=>{ v.subs = v.subs.filter(x=>!dead.includes(x.endpoint)); });
+    const okN = ((data&&data.results)||[]).filter(r=>r.status>=200&&r.status<300).length;
+    return { sent:okN, results:data&&data.results };
+  }catch(e){ console.warn(e); return { sent:0, error:e }; }
+}
+const short = (t,n=60)=>{ t=String(t||'').replace(/\s+/g,' ').trim(); return t.length>n?t.slice(0,n)+'…':t; };
+function cardTitle(c, kind){
+  const ed = kind==='edit' ? '수정 · ' : '';
+  if(c.type==='book') return `📅 ${kind==='edit'?'예약 수정':'새 예약'} · ${c.student||''}`;
+  if(c.type==='pay') return `💳 결제 ${ed}· ${c.student||''}`;
+  if(c.type==='info') return `📢 ${c.tag||'안내'}${kind==='edit'?' 수정':''}${c.student?' · '+c.student:(!(c.teachers||[]).length?' · 전체 공지':'')}`;
+  return `💬 업무톡 ${ed}`;
+}
+function cardBody(c){
+  const by = PEOPLE[c.author]||'';
+  if(c.type==='book'){ const s=(c.slots||[]).slice().sort((a,b)=>(a.date+hh(a.h)).localeCompare(b.date+hh(b.h)))[0];
+    return `${(c.teachers||[]).map(t=>PEOPLE[t]).join('·')} 선생님 · ${s?fmtSD(s.date)+' '+hourKo(s.h)+'부터 ':''}${c.count||(c.slots||[]).length}회`; }
+  if(c.type==='pay') return `${c.amount||''} ${payMethod(c)||''} · ${by}`;
+  if(c.type==='info') return `${short(c.text)} · ${by}`;
+  return by;
+}
+function notifyCard(c, kind){
+  let ids = recipients(c);
+  // 강사를 안 고른 일정·안내 = 그 지점 전체 공지 → 지점 선생님 모두
+  if(c.type==='info' && !(c.teachers||[]).length) ids = ids.concat(Object.keys(ALL_TEACHERS).filter(id=> ALL_TEACHERS[id].branch===(c.branch||'daegu')));
+  ids = [...new Set(ids)].filter(id=> id!==viewer);
+  if(!ids.length) return;
+  const title = cardTitle(c, kind), body = cardBody(c);
+  sendPush(ids.map(to=>({ to, title, body, cardId:c.id })));
+}
+function notifyComment(c, text){
+  const ids = [...new Set([c.author, ...(c.teachers||[]), 'admin'])].filter(id=> id && id!==viewer);
+  sendPush(ids.map(to=>({ to, title:`💬 댓글 · ${c.student|| (TYPES[c.type]||{}).label || ''}`, body:`${PEOPLE[viewer]}: ${short(text,80)}`, cardId:c.id, tag:'cm-'+c.id })));
+}
+// 알림을 눌러 들어오면 그 카드로
+async function focusCard(reload){
+  const m = location.hash.match(/^#card-(.+)$/); if(!m) return;
+  if(reload){ try{ await loadAll(); }catch(e){} }
+  const c = cards.find(x=>x.id===m[1]); if(!c) return;
+  if(isAdmin() && c.branch) adminBranch = c.branch;
+  section='all'; query=''; if(!isAdmin() && !isManager()) scope = isMine(c) ? 'mine' : 'all';
+  mobileView='feed'; render();
+  setTimeout(()=>{ const el=document.getElementById('card-'+c.id); if(el){ el.scrollIntoView({behavior:'smooth', block:'center'}); el.classList.add('flash'); setTimeout(()=>el.classList.remove('flash'),2500); } },80);
+}
+window.addEventListener('hashchange', ()=>{ if(authed) focusCard(true); });
+document.addEventListener('visibilitychange', ()=>{ if(authed && document.visibilityState==='visible' && location.hash.startsWith('#card-')) focusCard(true); });
+
+function setupPushUI(){
+  const btn = document.getElementById('pushBtn'); if(!btn) return;
+  if(isManager()){ btn.style.display='none'; return; }   // 매니저는 알림 없음
+  btn.style.display='';
+  myPushState().then(st=>{ btn.textContent = st==='on' ? '📳 알림 켜짐' : '📳 휴대폰 알림 켜기'; btn.classList.toggle('on', st==='on'); });
+  btn.onclick = openPushSheet;
+}
+async function openPushSheet(){
+  const bd=document.getElementById('backdrop'), sh=document.getElementById('sheet');
+  const st = await myPushState();
+  const link = location.href.split('#')[0];
+  const what = isAdmin()
+    ? '선생님들이 올린 글(결제·일정·안내)과 댓글, 예약 수정 알림이 와요.'
+    : '내가 담당인 예약, 나를 태그한 일정·안내, 내 글이나 내 수업 카드에 달린 댓글 알림만 와요. (다른 선생님 일은 안 와요)';
+  let main = '';
+  if(st==='inapp') main = `<div class="pbox warn"><b>카카오톡 안에서는 알림을 켤 수 없어요.</b><br>오른쪽 위 <b>⋮ 또는 공유 버튼</b> → <b>다른 브라우저로 열기</b>를 눌러주세요.<br>· 아이폰: <b>Safari</b>로 열기 → 아래 '홈 화면에 추가' 순서대로<br>· 갤럭시: <b>Chrome</b> 또는 <b>삼성 인터넷</b>으로 열기 → 다시 이 버튼</div>
+      <button class="btn secondary" id="pCopy" style="width:100%; margin-top:8px">🔗 내 업무톡 링크 복사</button>`;
+  else if(st==='ios-home') main = `<div class="pbox"><b>아이폰은 홈 화면에 추가한 뒤에 알림을 켤 수 있어요.</b> (iOS 16.4 이상)
+      <ol><li>이 화면을 <b>Safari</b>로 열어요 (지금 Safari가 아니면 링크 복사 → Safari 주소창에 붙여넣기)</li><li>아래쪽 <b>공유 버튼 (□↑)</b> → <b>홈 화면에 추가</b> → 추가</li><li>홈 화면에 생긴 <b>'업무톡'</b> 아이콘으로 들어가서 PIN 입력</li><li>위의 <b>📳 휴대폰 알림 켜기</b> → <b>알림 켜기</b> → <b>허용</b></li></ol></div>
+      <button class="btn secondary" id="pCopy" style="width:100%; margin-top:8px">🔗 내 업무톡 링크 복사</button>`;
+  else if(st==='unsupported') main = `<div class="pbox warn">이 브라우저는 알림을 지원하지 않아요. 갤럭시는 <b>Chrome</b>이나 <b>삼성 인터넷</b>, 아이폰은 <b>Safari → 홈 화면에 추가</b>로 열어주세요.</div>`;
+  else if(st==='denied') main = `<div class="pbox warn"><b>알림이 차단돼 있어요.</b><br>· 갤럭시: 휴대폰 <b>설정 → 애플리케이션 → Chrome(또는 삼성 인터넷) → 알림</b>에서 이 사이트를 허용<br>· 아이폰: <b>설정 → 알림 → 업무톡</b> → 알림 허용<br>· PC 크롬: 주소창 왼쪽 <b>자물쇠(또는 ⚙) → 알림 → 허용</b><br>허용한 뒤 이 화면을 새로고침해주세요.</div>`;
+  else if(st==='off') main = `<div class="pbox">이 기기에서 업무톡 알림을 받을 수 있어요. 버튼을 누르고 <b>허용</b>을 눌러주세요.</div>
+      <button class="btn" id="pOn" style="width:100%; padding:12px; margin-top:8px">🔔 이 기기 알림 켜기</button>`;
+  else main = `<div class="pbox ok">✅ <b>이 기기에서 알림을 받고 있어요.</b></div>
+      <button class="btn" id="pTest" style="width:100%; padding:12px; margin-top:8px">📨 나에게 테스트 알림 보내기</button>
+      <div class="muted" style="margin:6px 0 0; font-size:12px">테스트를 누르고 <b>앱을 닫거나 화면을 꺼두면</b> 실제로 어떻게 오는지 볼 수 있어요.</div>
+      <button class="btn secondary" id="pOff" style="width:100%; margin-top:10px">이 기기 알림 끄기</button>`;
+  sh.innerHTML = `<h4>📳 휴대폰 알림 <span class="muted" style="font-weight:500">· ${esc(isAdmin()?'운영팀':PEOPLE[viewer]+' 선생님')}</span></h4>
+    ${main}
+    <div class="muted" style="margin-top:12px; font-size:12.5px; line-height:1.6"><b>어떤 알림이 오나요?</b><br>${what}<br>확인·♥ 표시는 알림 없이 종(🔔)에만 보여요. 알림을 누르면 그 카드로 바로 열려요.<br>휴대폰·PC 여러 대에서 켜도 돼요 (기기마다 한 번씩).</div>
+    <div style="display:flex; justify-content:flex-end; margin-top:12px"><button class="btn secondary" id="pClose">닫기</button></div>`;
+  bd.classList.add('show');
+  const q = id=> document.getElementById(id);
+  q('pClose').onclick = ()=> bd.classList.remove('show');
+  if(q('pCopy')) q('pCopy').onclick = async ()=>{ try{ await navigator.clipboard.writeText(link); toast('링크를 복사했어요.'); }catch(e){ prompt('아래 링크를 복사하세요', link); } };
+  if(q('pOn')) q('pOn').onclick = async ()=>{ q('pOn').disabled=true; q('pOn').textContent='켜는 중...';
+    try{ if(await enablePush()){ toast('알림을 켰어요.'); setupPushUI(); openPushSheet(); } else { q('pOn').disabled=false; q('pOn').textContent='🔔 이 기기 알림 켜기'; } }
+    catch(e){ console.error(e); toast('알림을 켜지 못했어요: '+(e.message||e)); q('pOn').disabled=false; q('pOn').textContent='🔔 이 기기 알림 켜기'; } };
+  if(q('pOff')) q('pOff').onclick = async ()=>{ await disablePush(); toast('이 기기 알림을 껐어요.'); setupPushUI(); openPushSheet(); };
+  if(q('pTest')) q('pTest').onclick = async ()=>{ q('pTest').disabled=true; q('pTest').textContent='보내는 중...';
+    const r = await sendPush([{ to:viewer, title:'📅 새 예약 · 테스트학생', body:`${isAdmin()?'하한나':PEOPLE[viewer]} 선생님 · 12/14(월) 오후 8시부터 8회 (테스트 알림이에요)`, tag:'test' }]);
+    q('pTest').disabled=false; q('pTest').textContent='📨 나에게 테스트 알림 보내기';
+    if(r.sent) toast(`테스트 알림을 보냈어요 (${r.sent}대). 몇 초 안에 와요.`);
+    else if(r.error) toast('보내지 못했어요. 운영팀 Supabase 설정(send-push)을 확인해주세요.');
+    else toast('이 계정에 켜진 기기가 없어요.'); };
+}
+if(pushSupported() && !IN_APP) swReady().catch(()=>{});
+
 boot();
 </script>
 </body>
