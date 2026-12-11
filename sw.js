@@ -6,7 +6,7 @@ self.addEventListener('push', e => {
   try { d = e.data ? e.data.json() : {}; } catch (_) { d = { title: 'Arte 업무톡', body: e.data ? e.data.text() : '' }; }
   e.waitUntil(self.registration.showNotification(d.title || 'Arte 업무톡', {
     body: d.body || '',
-    icon: 'talk-icon-192.png',
+    icon: d.icon || 'talk-icon-192.png',
     badge: 'talk-badge-96.png',
     tag: d.tag || undefined,
     renotify: !!d.tag,

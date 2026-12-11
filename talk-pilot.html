@@ -300,6 +300,13 @@
   .pbox{background:#F3F4F6; border-radius:10px; padding:12px 14px; font-size:13.5px; line-height:1.6;} .pbox ol{margin:6px 0 0; padding-left:20px;}
   .pbox.warn{background:#FEF3C7;} .pbox.ok{background:#DCFCE7;}
   .card.flash{box-shadow:0 0 0 3px #16A34A; transition:box-shadow .3s;}
+  .amtbox{display:flex; align-items:center; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#fff;}
+  .amtbox input{border:0 !important; width:80px; text-align:right; font-weight:700; font-size:16px; padding:9px 4px 9px 10px; outline:none;}
+  .amtbox span{color:#6B7280; font-size:15px; padding-right:10px;}
+  .amtprev{font-size:12px; margin-top:3px; color:#15803D;}
+  .linkbtn.del{color:#B91C1C;}
+  .draftbar{background:#FFF7D6; border:1px solid #EBCB8B; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:13px; display:flex; justify-content:space-between; align-items:center;}
+  .prefill{background:#FEF3C7; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:13px;}
 </style>
 </head>
 <body>
@@ -407,18 +414,48 @@ function applySched(){
   const sname = {}; (d.students||[]).forEach(st=> sname[st.id]=st.name);
   sessions = (d.sessions||[]).filter(x=>x.status!=='delayed_moved').map(x=>({ teacherId:x.teacherId, student:sname[x.studentId]||'', studentId:x.studentId, date:x.date, time:x.time, subj:'' }));
 }
-const HORIZON_WEEKS = 16, FIXED_MIN_WEEKS = 10, ONEOFF_DAYS = 56;
+const HORIZON_WEEKS = 26, FIXED_MIN_WEEKS = 10, FIXED_TAIL_WEEKS = 6, ONEOFF_DAYS = 56;
 const closureOn = (date, t)=> (t && workRules.some(r=>r.teacherId===t && r.mode==='day' && r.date===date)) ? null : (closures.find(c=> date>=c.startDate && date<=c.endDate && !(t && (c.teachers||[]).includes(t))) || null);
 function workRangeOn(t, date){
   const dow = weekdayOf(date), mine = workRules.filter(r=>r.teacherId===t);
-  const span = r=> Array.from({length:Math.max(0,r.endH-r.startH)},(_,i)=>r.startH+i);
+  const span = r=> Array.from({length:Math.max(0,Math.ceil(r.endH-r.startH))},(_,i)=>r.startH+i);
   const dy = mine.filter(r=>r.mode==='day' && r.date===date);
-  if(dy.length) return { hours:[...new Set(dy.flatMap(r=>r.hours||[]))].sort((x,y)=>x-y) };
+  if(dy.length) return { hours:[...new Set(dy.flatMap(r=>r.hours||[]))].sort((x,y)=>x-y), ranges:[] };
   const sp = mine.filter(r=>(r.mode==='range'||r.mode==='off') && date>=r.startDate && date<=r.endDate);
-  if(sp.length){ const r=sp[sp.length-1]; return r.mode==='off'?null:{ hours:span(r) }; }
+  if(sp.length){ const r=sp[sp.length-1]; return r.mode==='off'?null:{ hours:span(r), ranges:[[r.startH,r.endH]] }; }
   const wk = mine.filter(r=>r.mode==='weekly' && r.weekdays.includes(dow) && date>=r.startDate && (!r.endDate||date<=r.endDate));
-  if(!wk.length) return null; return { hours:span(wk[wk.length-1]) };
+  if(!wk.length) return null; const r=wk[wk.length-1]; return { hours:span(r), ranges:[[r.startH,r.endH]] };
 }
+const inWork = (r,h)=> !!r && (r.hours.includes(h) || (r.ranges||[]).some(([a,b])=> h>=a && h+1<=b));
+const isOffDay = (t,date)=> workRules.some(r=>r.teacherId===t && r.mode==='off' && date>=r.startDate && date<=r.endDate) && !workRules.some(r=>r.teacherId===t && r.mode==='day' && r.date===date);
+// 빠른 계산용 색인 + 대구점 연장 대기 (8주→7회차, 4주→3회차, 12주→10회차가 지나기 전엔 그 자리를 '가능'으로 안 올려요)
+let _ix = { sig:null, booked:null, holds:[] };
+const EXT_RELEASE = { 4:3, 8:7, 12:10 };
+const extRelease = n=> EXT_RELEASE[n] || (n<=8 ? n-1 : n-2);
+function buildHolds(d, today){
+  const tb = {}; (d.teachers||[]).forEach(t=> tb[t.id] = t.branch||'daegu');
+  const by = {}; (d.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved') return; (by[s.studentId]=by[s.studentId]||[]).push(s); });
+  const holds = [];
+  (d.students||[]).forEach(st=>{
+    const list = (by[st.id]||[]).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    if(!list.length) return;
+    const last = list[list.length-1];
+    if(last.date < today || tb[last.teacherId]!=='daegu') return;
+    const n = +st.totalSessions || list.length; if(n<3) return;
+    const rel = list[Math.min(extRelease(n), list.length)-1];
+    if(!rel || rel.date <= today) return;
+    holds.push({ t:last.teacherId, dow:weekdayOf(last.date), time:last.time, after:last.date, until:rel.date, student:st.name, n });
+  });
+  return holds;
+}
+function ix(){
+  const sig = (schedRow&&schedRow.updated_at)+'|'+sessions.length+'|'+TODAY;
+  if(_ix.sig===sig) return _ix;
+  const booked = new Map(); sessions.forEach(s=>{ const k=s.teacherId+'|'+s.date; (booked.get(k)||booked.set(k,[]).get(k)).push(tH(s.time)); });
+  _ix = { sig, booked, holds: schedData ? buildHolds(schedData, TODAY) : [] };
+  return _ix;
+}
+const holdHit = (t,date,h)=> ix().holds.find(x=> x.t===t && x.dow===weekdayOf(date) && date>x.after && Math.abs(tH(x.time)-h)<1) || null;
 function blockHit(t, date, time){
   const dow = weekdayOf(date);
   return blocks.find(b=> b.teacherId===t && !b.excludedDates.includes(date) && (b.mode==='weekly'?b.weekdays.includes(dow):(date>=b.startDate&&date<=b.endDate))
@@ -429,9 +466,10 @@ function slotStatus(t, date, h){
   if(date < TODAY) return 'past';
   if(closureOn(date, t)) return 'closed';
   const r = workRangeOn(t, date);
-  if(!r || !r.hours.includes(h)) return 'out';
-  if(sessions.some(x=>x.teacherId===t && x.date===date && Math.abs(tH(x.time)-h)<1)) return 'booked';
+  if(!inWork(r,h)) return 'out';
+  const l = ix().booked.get(t+'|'+date); if(l && l.some(x=>Math.abs(x-h)<1)) return 'booked';
   if(blockHit(t, date, hh(h))) return 'blocked';
+  if(holdHit(t,date,h)) return 'hold';
   return 'open';
 }
 function computeAvailability(t){
@@ -447,7 +485,7 @@ function computeAvailability(t){
         let start=w,last=w,cnt=1,exc=[],k=w+1;
         while(k<HORIZON_WEEKS){ if(open[k]){cnt++;last=k;k++;} else if(shut[k]){exc.push(k);k++;} else if(k+1<HORIZON_WEEKS&&(open[k+1]||shut[k+1])){exc.push(k);k++;} else break; }
         exc = exc.filter(i=>i<last);
-        if(cnt>=FIXED_MIN_WEEKS){ fixed.push({dow,h,start:dates[start],last:dates[last],ongoing:last>=HORIZON_WEEKS-1,exc:exc.map(i=>dates[i])}); for(let i=start;i<=last;i++) covered.add(dates[i]+'|'+h); }
+        if(cnt>=FIXED_MIN_WEEKS || (last>=HORIZON_WEEKS-1 && cnt>=FIXED_TAIL_WEEKS)){ fixed.push({dow,h,start:dates[start],last:dates[last],ongoing:last>=HORIZON_WEEKS-1,exc:exc.map(i=>dates[i])}); for(let i=start;i<=last;i++) covered.add(dates[i]+'|'+h); }
         w=last+1;
       }
     }
@@ -619,11 +657,22 @@ function slotGroupsHtml(c){
 // 수업시간 표: 강사별로 묶고(강사 칸 합침), 날짜 · 시간을 칸으로
 // ---- 결제 표 · 엑셀 복사 ----
 // 화면 표: 금액구분은 맨 뒤 / 엑셀 복사: 금액구분 빼고
-const PAY_SHOW = ['결제일','이름','구분','금액','수업','결제수단','현영','예약금 현영','금액구분'];
+const PAY_SHOW = ['결제일','이름','구분','금액','수업','결제수단','현영','예약금','금액구분'];
 const PAY_HEAD = ['결제일','이름','결제금액','결제수단','현영'];
 const payMethod = c=> c.method==='분할' ? `분할${c.split?'('+c.split+')':''}` : c.method;
-function payShow(c){ return [c.date, c.student, c.kind, c.amount, c.course, payMethod(c), c.receipt||'-', c.depReceipt||'-', c.amountType]; }
-function payRow(c){ return [c.date, c.student, c.amount, payMethod(c), (c.method==='이체' && c.receipt==='X') ? '현영x' : '']; }   // 엑셀 복사: 날짜 · 이름 · 금액 · 결제수단만
+// 금액: 숫자로 (예전 '30만원' 같은 글자도 읽어요)
+function payNum(c){
+  if(typeof c.amountNum==='number') return c.amountNum;
+  const t=String(c.amount||'').replace(/\s/g,''); if(!t) return 0;
+  const m=t.match(/^([\d.]+)만/); if(m) return Math.round(parseFloat(m[1])*10000);
+  const n=parseInt(t.replace(/[^\d]/g,''),10); return isNaN(n)?0:n;
+}
+const won = n=> (n||0).toLocaleString('ko-KR');
+const depPayOf = c=> c.depPay || (c.depReceipt==='O' ? '현금영수증 O' : c.depReceipt==='X' ? '현금영수증 X' : '');
+// 예약금을 카드로 냈거나 현금영수증을 해준 사람만 매출에 예약금을 더해요
+const depAdd = c=> (c.depAmt && (depPayOf(c)==='카드' || depPayOf(c)==='현금영수증 O')) ? c.depAmt : 0;
+function payShow(c){ return [c.date, c.student, c.kind, won(payNum(c)), c.course, payMethod(c), c.receipt||'-', c.depAmt?`${c.depAmt/10000}만 · ${depPayOf(c)}${depAdd(c)?' (+매출)':''}`:(c.depReceipt?`현영 ${c.depReceipt}`:'-'), c.amountType]; }
+function payRow(c){ return [c.date, c.student, String(payNum(c)+depAdd(c)), payMethod(c), (c.method==='이체' && c.receipt==='X') ? '현영x' : '']; }   // 금액 = 결제금액 + (카드·현영한 예약금)   // 엑셀 복사: 날짜 · 이름 · 금액 · 결제수단만
 const payMonth = c=> parseInt(String(c.date).split('.')[0],10);
 function copyTSV(rows, withHead){
   const clean = v=> String(v==null?'':v).replace(/[\t\n\r]+/g,' ');
@@ -708,7 +757,7 @@ function cardHtml(c){
   }
   const edited = c.edits&&c.edits.length ? `<button class="linkbtn" data-hist="${c.id}">수정됨</button>` : '';
   const cm = `<button class="linkbtn" data-cm="${c.id}">댓글${c.comments.length?' '+c.comments.length:''}</button>`;
-  const edit = canEdit(c)&&!c.system ? `<button class="linkbtn" data-edit="${c.id}">수정</button>` : '';
+  const edit = canEdit(c)&&!c.system ? `<button class="linkbtn" data-edit="${c.id}">수정</button><button class="linkbtn del" data-del="${c.id}">삭제</button>` : '';
   const hs = c.hearts||[], mine = hs.includes(viewer);
   const heart = c.system ? '' : `<button class="heart ${mine?'on':''}" data-heart="${c.id}" title="${hs.map(h=>PEOPLE[h]).join(', ')}">${mine?'♥':'♡'}${hs.length?` <span>${hs.map(h=>PEOPLE[h]).join(' · ')}</span>`:''}</button>`;
   const who = c.teachers.length ? c.teachers.map(tdot).join('') : `<span class="tdot"><i style="background:#C9C5BB"></i>전체 공지</span>`;
@@ -773,6 +822,12 @@ function bindCards(){
     const cc=cards.find(x=>x.id===id); cc.comments.push({who:viewer,at:'방금',text:v}); addEvent(viewer,'comment',cc,v); render(); notifyComment(cc, v);
   });
   document.querySelectorAll('[data-edit]').forEach(b=> b.onclick=()=> openComposer(cards.find(x=>x.id===b.dataset.edit)));
+  document.querySelectorAll('[data-del]').forEach(b=> b.onclick=()=>{
+    const c=cards.find(x=>x.id===b.dataset.del); if(!c) return;
+    const what = c.type==='book' ? `${c.student} 예약 카드` : c.type==='pay' ? `${c.student} 결제 카드` : '이 글';
+    if(!confirm(`${what}를 정말 삭제할까요?${c.type==='book'?'\n\n업무톡 카드만 지워지고, 스케줄 매니저의 수업은 그대로 남아요.':''}\n삭제하면 되돌릴 수 없어요.`)) return;
+    deletedIds.add(c.id); cards=cards.filter(x=>x.id!==c.id); events=events.filter(e=>e.cardId!==c.id); render(); toast('삭제했어요.');
+  });
 }
 
 // ---------- 예약 → 스케줄 등록 (연동의 핵심) ----------
@@ -797,7 +852,7 @@ async function mutateSched(fn){
 }
 async function registerToSchedule(c){
   const conflicts = c.slots.filter(s=> checkSlot(s.who, s.date, s.h));
-  if(conflicts.length){ toast(`겹치는 시간이 있어서 등록하지 않았어요: ${conflicts.map(s=>fmtSD(s.date)+' '+hourKo(s.h)).join(', ')}`); cards=cards.filter(x=>x!==c); render(); return false; }
+  if(conflicts.length){ toast(`겹치는 시간이 있어서 등록하지 않았어요: ${conflicts.map(s=>fmtSD(s.date)+' '+hourKo(s.h)+' — '+checkSlot(s.who,s.date,s.h)).join(', ')} · 쓰던 내용은 그대로 다시 열어둘게요`); cards=cards.filter(x=>x!==c); render(); return false; }
   const ok = await mutateSched(d=>{
     const sorted = c.slots.slice().sort((a,b)=>(a.date+hh(a.h)).localeCompare(b.date+hh(b.h)));
     const clash = sorted.find(p=> d.sessions.some(x=>x.teacherId===p.who && x.date===p.date && x.time===hh(p.h) && x.status!=='delayed_moved'));
@@ -810,7 +865,7 @@ async function registerToSchedule(c){
     c.studentId = student.id;
     return true;
   });
-  if(!ok){ cards=cards.filter(x=>x!==c); render(); return false; }
+  if(!ok){ cards=cards.filter(x=>x!==c); render(); toast('등록하지 못했어요. 쓰던 내용은 그대로 다시 열어둘게요.'); return false; }
   c.slots.forEach(s=> newSessionKeys.add(s.who+'|'+s.date+'|'+s.h));
   const ts = [...new Set(c.slots.map(s=>s.who))];
   spTeacher = ts[0]; flashTeacher = ts[0];
@@ -820,6 +875,36 @@ async function registerToSchedule(c){
   toast(`스케줄 매니저(시범판)에 ${c.slots.length}회 등록했어요.${to.length?' '+to.join('·')+'에게 알림이 가요.':''}`);
   render();
   return true;
+}
+
+let PREFILL = null;
+// 결제 카드를 올리면 스케줄 매니저의 '결제 필요' 수업을 결제완료로
+async function markPaidInSched(card){
+  const ok = await mutateSched(d=>{
+    let s = card.sessId && d.sessions.find(x=>x.id===card.sessId);
+    if(!s){
+      const ids = new Set(d.students.filter(x=>x.name===card.student).map(x=>x.id));
+      s = d.sessions.filter(x=> ids.has(x.studentId) && x.paymentFlag && !x.paid && x.status!=='delayed_moved').sort((a,b)=>a.date.localeCompare(b.date))[0];
+    }
+    if(!s || s.paid) return false;
+    s.paid = true; card.paidSess = s.id; return true;
+  });
+  if(ok){ toast(`스케줄 매니저에서 ${card.student} 결제완료로 처리했어요.`); render(); }
+}
+function openFromLink(){
+  const q = new URLSearchParams(location.search), nw = q.get('new');
+  if(!nw) return;
+  if(nw==='book' && isAdmin()){ openComposer(null, ''); }
+  if(nw==='pay'){
+    const sid = q.get('sess'); const d = schedData || {};
+    const s = sid && (d.sessions||[]).find(x=>x.id===sid);
+    const stu = s && (d.students||[]).find(x=>x.id===s.studentId);
+    PREFILL = s ? { sessId:s.id, student: stu?stu.name:'', teachers:[s.teacherId].filter(t=>TEACHERS[t]), kind:(s.round||1)<=1?'신규':'기존',
+      course: stu ? `${(stu.subjects||[]).map(id=>SUBJECT_BY_ID[id]?SUBJECT_BY_ID[id].label:'').filter(Boolean).join('·')} ${stu.totalSessions||''}회`.trim() : '' } : null;
+    if(s && TEACHERS[s.teacherId]===undefined && isAdmin()){ const t=ALL_TEACHERS[s.teacherId]; if(t) adminBranch=t.branch; render(); PREFILL.teachers=[s.teacherId]; }
+    openComposer(null, 'pay');
+  }
+  history.replaceState(null, '', location.pathname + (LINK_T ? '?teacher='+encodeURIComponent(LINK_T) : ''));
 }
 
 // =================== 스케줄 패널 (관리자) ===================
@@ -918,18 +1003,25 @@ const skipWhy = e=> /^학원 휴원일 \((.*)\)$/.test(e) ? e.replace(/^학원 �
 function checkSlot(t, date, h, extra){
   if(!t) return '강사 미선택';
   const cl = closureOn(date, t); if(cl) return `학원 휴원일 (${cl.name})`;
-  const r = workRangeOn(t, date);
-  if(!r || !r.hours.includes(h)) return `${PEOPLE[t]} 선생님 근무시간이 아니에요`;
-  const s = sessions.find(x=>x.teacherId===t && x.date===date && Math.abs(tH(x.time)-h)<1); if(s) return `같은 시간에 타 학생이 있어요 (${s.student} ${s.time})`;
-  const b = blockHit(t, date, hh(h)); if(b) return `쉬는시간/불가시간 (${b.label})`;
-  if(extra && extra.find(x=>x.who===t && x.date===date && Math.abs(x.h-h)<1)) return '이 학생의 다른 회차와 겹쳐요';
+  if(isOffDay(t,date)) return `${PEOPLE[t]} 선생님 휴무일이에요`;
+  const s = sessions.find(x=>x.teacherId===t && x.date===date && x.time===hh(h)); if(s) return `같은 시간에 타 학생이 있어요 (${s.student} ${s.time})`;
+  const b = blockHit(t, date, hh(h)); if(b) return `쉬는시간/불가시간 (${b.label||'-'})`;
+  if(extra && extra.find(x=>x.who===t && x.date===date && x.h===h)) return '이 학생의 다른 회차와 겹쳐요';
+  return null;
+}
+// 막지는 않고 알려만 주는 것
+function softWarn(t, date, h){
+  if(!workRules.some(r=>r.teacherId===t)) return null;
+  if(!inWork(workRangeOn(t,date), h)) return '근무시간 밖';
+  if(holdHit(t,date,h)) return '연장 확인 중인 자리';
   return null;
 }
 
 function openComposer(edit, source){
   const c = edit || null;
   const order = isAdmin() ? ['book','pay','info'] : ['pay','info'];   // 예약은 운영팀만
-  let type = c ? c.type : (source==='sched' ? 'book' : order[0]);
+  let type = c ? c.type : (source==='sched' ? 'book' : source==='pay' ? 'pay' : order[0]);
+  const pf = (!c && type==='pay' && PREFILL) ? PREFILL : null;
   const bd=document.getElementById('backdrop'), sh=document.getElementById('sheet');
   const tOpts = sel=> Object.entries(TEACHERS).map(([id,n])=>`<option value="${id}" ${sel===id?'selected':''}>${n}</option>`).join('');
   const hOpts = sel=> HOURS.map(h=>`<option value="${h}" ${sel===h?'selected':''}>${hh(h)}</option>`).join('');
@@ -940,6 +1032,10 @@ function openComposer(edit, source){
   // 예약 폼 상태
   const editingBook = !!(c && c.type==='book' && isAdmin());
   const st = { source, mode:'weekly', teacher:defT, start:TODAY, hour:11, total:4, segs:[{t:defT,start:TODAY,hour:11,count:2},{t:bT[1]||bT[0],start:addDays(TODAY,14),hour:18,count:2}], manual:[], gender:'unknown', showDetail:false };
+  const DRAFT_KEY = 'arte-talk-draft-'+viewer;
+  const saveDraft = ()=>{ try{ if(!editingBook && !c){ const { skipped, restored, ...keep } = st; localStorage.setItem(DRAFT_KEY, JSON.stringify(keep)); } }catch(e){} };
+  const clearDraft = ()=>{ try{ localStorage.removeItem(DRAFT_KEY); }catch(e){} };
+  if(!c && type==='book'){ try{ const dr = JSON.parse(localStorage.getItem(DRAFT_KEY)||'null'); if(dr && dr.name!==undefined){ Object.assign(st, dr, { source, restored:true }); } }catch(e){} }
   if(editingBook){
     const byLabel = {}; SUBJECT_CATEGORIES.forEach(cat=>cat.items.forEach(([id,l])=>byLabel[l]=id));
     Object.assign(st, { name:c.student, total:c.slots.length, mode:'manual',
@@ -1059,17 +1155,19 @@ function openComposer(edit, source){
   }
   function payForm(){
     return `
-      <div class="two"><div class="field"><label>학생</label><input id="fStudent" value="${esc(c?c.student:'')}"></div>
+      ${pf?`<div class="prefill">⭐ 스케줄 매니저 '결제 필요'에서 넘어왔어요 · 올리면 그 수업이 자동으로 결제완료돼요</div>`:''}
+      <div class="two"><div class="field"><label>학생</label><input id="fStudent" value="${esc(c?c.student:(pf?pf.student:''))}"></div>
         <div class="field"><label>결제일</label><input id="fDate" value="${esc(c?c.date:`${new Date().getMonth()+1}.${new Date().getDate()}`)}"></div></div>
-      <div class="field"><label>구분</label>${radio('fKind',['신규','기존'], c?c.kind:'신규')}</div>
-      <div class="two"><div class="field"><label>금액</label><input id="fAmt" value="${esc(c?c.amount:'')}" placeholder="40만원"></div>
-        <div class="field"><label>수업/횟수</label><input id="fCourse" value="${esc(c?c.course:'')}" placeholder="면접5회"></div></div>
+      <div class="field"><label>구분</label>${radio('fKind',['신규','기존'], c?c.kind:(pf?pf.kind:'신규'))}</div>
+      <div class="two"><div class="field"><label>금액 (만원 단위)</label><div class="amtbox"><input id="fAmtM" inputmode="decimal" value="${c&&payNum(c)?payNum(c)/10000:''}" placeholder="33"><span>0,000원</span></div><div class="muted amtprev" id="amtPrev"></div></div>
+        <div class="field"><label>수업/횟수</label><input id="fCourse" value="${esc(c?c.course:(pf?pf.course:''))}" placeholder="면접5회"></div></div>
       <div class="field"><label>금액 구분</label>${radio('fAmtType',['전액','차액','예약금'], c?c.amountType:'전액')}</div>
       <div class="field"><label>결제수단</label>${radio('fMethod',['카드','앱카드','제로페이','이체','현금','분할'], c?c.method:'카드')}</div>
-      <div class="field"><label>예약금 현금영수증</label>${radio('fDepRc',['O','X'], c&&c.depReceipt?c.depReceipt:'X')}</div>
+      <div class="field"><label>예약금</label>${radio('fDepAmt',['없음','5만원','10만원'], c&&c.depAmt?(c.depAmt/10000)+'만원':'없음')}</div>
+      <div class="field" id="depPayField"><label>예약금 결제</label>${radio('fDepPay',['카드','현금영수증 O','현금영수증 X'], c&&depPayOf(c)?depPayOf(c):'현금영수증 X')}<div class="muted" style="font-size:12px">카드·현금영수증 O면 엑셀 복사할 때 결제금액에 예약금을 더해서 매출로 잡아요.</div></div>
       <div class="field" id="splitField"><label>분할 내용</label><input id="fSplit" value="${esc(c&&c.split?c.split:'')}" placeholder="예: 현금 10만원 + 카드 30만원"></div>
       <div class="field" id="rcField"><label>현금영수증</label>${radio('fRcP',['O','X'], c&&c.receipt?c.receipt:'X')}</div>
-      <div class="field"><label>담당 강사</label>${teacherPills(c?c.teachers:(isAdmin()?[]:[viewer]))}</div>
+      <div class="field"><label>담당 강사</label>${teacherPills(c?c.teachers:(pf?pf.teachers:(isAdmin()?[]:[viewer])))}</div>
       <div class="field"><label>메모 (선택)</label><textarea id="fNote" rows="2">${esc(c?c.note:'')}</textarea></div>
       ${isAdmin()?`<label class="chkline nocopy-chk"><input type="checkbox" id="fNoCopy" ${c&&c.noCopy?'checked':''}> 복사X <span class="muted">— 월별 엑셀 복사에서 이 학생 빼기 (운영팀만 보여요)</span></label>`:''}`;
   }
@@ -1085,19 +1183,27 @@ function openComposer(edit, source){
     const form = type==='book' ? ((c && !editingBook)?editBookForm():bookForm()) : type==='pay' ? payForm() : infoForm();
     sh.innerHTML = `<h4>${editingBook?'예약 수정 (스케줄 매니저와 같은 창)':c?'수정하기':source==='sched'?'신규 학생 등록 (스케줄 매니저)':'새로 올리기'}</h4>
       ${c||source==='sched'?'':`<div class="typetabs">${order.map(t=>`<button data-type="${t}" class="${type===t?'active':''}">${TYPES[t].label}</button>`).join('')}</div>`}
+      ${type==='book' && !c && st.restored ? `<div class="draftbar">✏️ 작성하던 내용을 불러왔어요 <button class="btn secondary tiny" id="draftNew">새로 쓰기</button></div>` : ''}
       ${form}
-      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:6px"><button class="btn secondary" id="fCancel">취소</button><button class="btn" id="fSave">${editingBook?'다음 (내용 확인)':c?'수정 저장':type==='book'?'다음 (내용 확인)':'올리기'}</button></div>`;
+      <div style="display:flex; gap:8px; justify-content:flex-end; margin-top:6px"><button class="btn secondary" id="fCancel">${type==='book'&&!c?'닫기 (쓰던 내용 저장)':'취소'}</button><button class="btn" id="fSave">${editingBook?'다음 (내용 확인)':c?'수정 저장':type==='book'?'다음 (내용 확인)':'올리기'}</button></div>`;
     sh.querySelectorAll('[data-type]').forEach(b=> b.onclick=()=>{ if(type==='book') grab(); type=b.dataset.type; draw(); });
     const syncRc=()=>{ const m=sh.querySelector('[name=fMethod]:checked'), f=document.getElementById('rcField'), sp=document.getElementById('splitField');
       if(f&&m) f.style.display=['이체','현금','분할'].includes(m.value)?'':'none';
       if(sp&&m) sp.style.display=m.value==='분할'?'':'none'; };
     sh.querySelectorAll('[name=fMethod]').forEach(r=> r.onchange=syncRc); syncRc();
-    document.getElementById('fCancel').onclick=()=> bd.classList.remove('show');
+    const am=document.getElementById('fAmtM'), ap=document.getElementById('amtPrev');
+    const syncAmt=()=>{ if(!am||!ap) return; const v=Math.round((parseFloat(am.value)||0)*10000); const dp=sh.querySelector('[name=fDepAmt]:checked'), dpay=sh.querySelector('[name=fDepPay]:checked');
+      const dAmt=dp?({'5만원':50000,'10만원':100000})[dp.value]||0:0, plus=(dAmt && dpay && (dpay.value==='카드'||dpay.value==='현금영수증 O'))?dAmt:0;
+      ap.textContent = v ? `= ${won(v)}원${plus?` · 엑셀에는 ${won(v+plus)}원 (예약금 ${won(plus)} 포함)`:''}` : '';
+      const f=document.getElementById('depPayField'); if(f) f.style.display = dAmt ? '' : 'none'; };
+    if(am){ am.oninput=syncAmt; sh.querySelectorAll('[name=fDepAmt],[name=fDepPay]').forEach(r=> r.onchange=syncAmt); syncAmt(); }
+    document.getElementById('fCancel').onclick=()=>{ if(type==='book' && !c){ grab(); saveDraft(); } bd.classList.remove('show'); };
+    const dn=document.getElementById('draftNew'); if(dn) dn.onclick=()=>{ clearDraft(); bd.classList.remove('show'); openComposer(null, source); };
     document.getElementById('fSave').onclick=save;
     if(type==='book' && (!c || editingBook)) bindBook();
   }
   function bindBook(){
-    const redraw=()=>{ const y=sh.scrollTop; grab(); draw(); sh.scrollTop=y; };
+    const redraw=()=>{ const y=sh.scrollTop; grab(); saveDraft(); draw(); sh.scrollTop=y; };
     const pv=()=>{ grab(); };
     ['wT','wS','bMode','bTotal'].forEach(id=>{ const el=document.getElementById(id); if(el) el.onchange=()=>{ if(id==='bMode'){ grab(); st.mode=el.value; } redraw(); }; });
     const wH=document.getElementById('wH'); if(wH) wH.onchange=pv;
@@ -1117,8 +1223,9 @@ function openComposer(edit, source){
   function save(){
     if(editingBook) return saveBook();
     if(c){
+      if(!confirm('이 내용으로 수정할까요?')) return;
       if(type==='book'){ c.deposit=rv('fDep'); c.receipt=rv('fRc'); c.note=val('fNote'); }
-      else if(type==='pay'){ const m=rv('fMethod'); Object.assign(c,{ student:val('fStudent'), date:val('fDate'), kind:rv('fKind'), amount:val('fAmt'), amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, depReceipt: rv('fDepRc'), noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) }); }
+      else if(type==='pay'){ const m=rv('fMethod'); Object.assign(c,{ student:val('fStudent'), date:val('fDate'), kind:rv('fKind'), amountNum:Math.round((parseFloat(val('fAmtM'))||0)*10000), amount:won(Math.round((parseFloat(val('fAmtM'))||0)*10000)), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) }); }
       else Object.assign(c,{ tag:rv('fTag'), student:val('fStudent')||null, text:val('fText'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) });
       (c.edits=c.edits||[]).push({at:'방금',text:`${PEOPLE[viewer]} 수정`});
       c.confirms={}; c.confirms[viewer]=true;
@@ -1129,12 +1236,16 @@ function openComposer(edit, source){
     const base={ id:'n'+Date.now(), branch:curBranch(), author:viewer, comments:[], at:nowAt(), type, teachers:ts, student:val('fStudent')||null, confirms:{[viewer]:true} };
     if(type==='pay'){
       if(!base.student) return toast('학생 이름을 입력해주세요.');
-      const m=rv('fMethod'); Object.assign(base,{ date:val('fDate'), kind:rv('fKind'), amount:val('fAmt'), amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, depReceipt: rv('fDepRc'), noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote') });
+      if(!(parseFloat(val('fAmtM'))>0)) return toast('금액을 입력해주세요. (만원 단위 숫자만, 예: 33)');
+      const m=rv('fMethod'); Object.assign(base,{ date:val('fDate'), kind:rv('fKind'), amountNum:Math.round((parseFloat(val('fAmtM'))||0)*10000), amount:won(Math.round((parseFloat(val('fAmtM'))||0)*10000)), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote') });
     } else {
       if(!val('fText')) return toast('내용을 입력해주세요.');
       Object.assign(base,{ tag:rv('fTag'), text:val('fText') });
     }
+    if(type==='pay' && PREFILL && PREFILL.sessId){ base.sessId = PREFILL.sessId; }
+    if(type==='pay') PREFILL = null;
     cards.push(base); addEvent(viewer,'post',base); bd.classList.remove('show'); notifyCard(base,'new');
+    if(type==='pay' && base.amountType!=='예약금') markPaidInSched(base);
     const to=recipients(base).map(r=>PEOPLE[r]);
     toast(to.length?`${to.join('·')}에게 알림이 가요.`:'전체 공지로 올렸어요.'); render();
   }
@@ -1163,6 +1274,7 @@ function openComposer(edit, source){
         총 등록 횟수: <b>${st.total}회</b><br>
         담당 강사: <b>${teachers.map(t=>PEOPLE[t]).join(', ')}</b><br><br>
         ${sorted.map((p,i)=>`${i+1}회차: ${fmtLong(p.date)} ${hourKo(p.h)} (${PEOPLE[p.who]})`).join('<br>')}<br><br>
+        ${(()=>{ const w=sorted.map(p=>({p,w:softWarn(p.who,p.date,p.h)})).filter(x=>x.w); return w.length?`<div style="background:#EFF6FF;border:1px solid #BFDBFE;border-radius:8px;padding:8px 10px;margin-bottom:10px">참고: <b>${w.map(x=>fmtSD(x.p.date)+' '+hourKo(x.p.h)+' '+x.w).join(', ')}</b><br><span class="muted">비어 있는 시간이라 그대로 등록돼요.</span></div>`:''; })()}
         ${(st.skipped||[]).length?`<div style="background:#FFF7D6;border:1px solid #EBCB8B;border-radius:8px;padding:8px 10px;margin-bottom:10px">자동으로 건너뛴 날짜: <b>${st.skipped.map(x=>fmtSD(x.date)+' '+esc(skipWhy(x.why))).join(', ')}</b><br><span class="muted">그만큼 뒤로 미뤄서 회차 수를 맞췄어요.</span></div>`:''}
         입금: ${st.dep||'예약금만'} · 예약금 현영 ${st.rc||'X'}
       </div>
@@ -1191,9 +1303,10 @@ function openComposer(edit, source){
       const card={ id:'n'+Date.now(), branch:curBranch(), type:'book', at:nowAt(), author:viewer, student:st.name.trim(), teachers, subjects:subs, course:'', count:st.total,
         target:(st.detail&&st.detail.targetCompany)||'', slots:sorted, deposit:st.dep||'예약금만', receipt:st.rc||'X',
         note:(st.detail&&st.detail.specialNotes)||'', detail:st.detail||{}, gender:st.gender, mode:st.mode, confirms:{[viewer]:true}, comments:[] };
+      saveDraft();
       cards.push(card); bd.classList.remove('show');
       if(st.source) card.source = st.source;
-      registerToSchedule(card);
+      registerToSchedule(card).then(ok=>{ if(ok) clearDraft(); else setTimeout(()=> openComposer(null, st.source||''), 400); });
     };
     sh.scrollTop=0;
   }
@@ -1231,7 +1344,7 @@ document.getElementById('bellBtn').onclick=()=>{
 };
 // =================== 저장 · 불러오기 ===================
 let talkRow = null, talkBase = {};   // talkBase: 마지막으로 불러온 카드/알림 모양 (겹친 저장 합치기용)
-let saving = false, saveTimer = null, authed = false;
+let saving = false, saveTimer = null, authed = false; const deletedIds = new Set();
 const snapshot = ()=> { const m={}; cards.forEach(c=> m['c:'+c.id]=JSON.stringify(c)); events.forEach(e=> m['e:'+(e.id||e.at+e.who+e.cardId+e.type)]=JSON.stringify(e)); return m; };
 async function loadAll(){
   const [{ data:sr }, { data:tr }] = await Promise.all([
@@ -1246,7 +1359,7 @@ async function loadAll(){
 function queueSave(){ if(!authed) return; clearTimeout(saveTimer); saveTimer = setTimeout(saveTalk, 400); }
 async function saveTalk(){
   if(saving){ queueSave(); return; }
-  const now = snapshot(); const changed = Object.keys(now).filter(k=> now[k]!==talkBase[k]);
+  const now = snapshot(); const changed = Object.keys(now).filter(k=> now[k]!==talkBase[k]).concat(Object.keys(talkBase).filter(k=> !(k in now)));
   if(!changed.length) return;
   saving = true;
   try{
@@ -1262,7 +1375,7 @@ async function saveTalk(){
       const mine = snapshot();
       const myCards = cards.filter(c=> mine['c:'+c.id]!==talkBase['c:'+c.id]);
       const myEvents = events.filter(e=>{ const k='e:'+(e.id||e.at+e.who+e.cardId+e.type); return mine[k]!==talkBase[k]; });
-      const merged = rc.slice(); myCards.forEach(c=>{ const j=merged.findIndex(x=>x.id===c.id); if(j>=0) merged[j]=c; else merged.push(c); });
+      const merged = rc.filter(x=>!deletedIds.has(x.id)); myCards.forEach(c=>{ const j=merged.findIndex(x=>x.id===c.id); if(j>=0) merged[j]=c; else merged.push(c); });
       const mergedE = re.slice(); myEvents.forEach(e=>{ const j=mergedE.findIndex(x=>(x.id&&x.id===e.id)); if(j>=0) mergedE[j]=e; else mergedE.unshift(e); });
       talkBase = {}; rc.forEach(c=>talkBase['c:'+c.id]=JSON.stringify(c)); re.forEach(e=>talkBase['e:'+(e.id||e.at+e.who+e.cardId+e.type)]=JSON.stringify(e));
       cards = merged; events = mergedE;
@@ -1278,11 +1391,11 @@ setInterval(async ()=>{
       sb.from('app_data').select('updated_at').eq('id', TALK_KEY).maybeSingle(),
       sb.from('app_data').select('updated_at').eq('id', SCHED_KEY).maybeSingle(),
     ]);
-    const now = snapshot(); const dirty = Object.keys(now).some(k=> now[k]!==talkBase[k]);
+    const now = snapshot(); const dirty = Object.keys(now).some(k=> now[k]!==talkBase[k]) || Object.keys(talkBase).some(k=> !(k in now));
     if(dirty) return;
     if((t && (!talkRow || t.updated_at!==talkRow.updated_at)) || (s2 && (!schedRow || s2.updated_at!==schedRow.updated_at))){ await loadAll(); render(); }
   }catch(e){}
-}, 15000);
+}, 4000);
 // render 할 때마다 바뀐 게 있으면 저장
 const _render = render;
 render = function(){ _render(); queueSave(); };
@@ -1299,7 +1412,7 @@ async function boot(){
   }
   const me = LINK_T || 'admin';
   const unlock = ()=>{ authed = true; authSet(me, need); document.getElementById('lock').style.display='none';
-    spTeacher = Object.keys(TEACHERS)[0] || null; render(); focusCard(); setupPushUI(); };
+    spTeacher = Object.keys(TEACHERS)[0] || null; render(); focusCard(); setupPushUI(); openFromLink(); };
   if(!need || authGet(me) === String(need)){ unlock(); return; }
   showLock(`<b>${esc(who)} 전용</b><div class="muted" style="margin:8px 0 12px">PIN을 입력해주세요.</div>
     <input id="pinIn" type="password" inputmode="numeric" style="width:100%; border:1px solid var(--line); border-radius:8px; padding:10px; font-size:16px; text-align:center">
@@ -1367,7 +1480,7 @@ async function sendPush(list, opts){
     const subs = (row && row.value && row.value.subs) || [];
     const items = [];
     list.forEach(l=> subs.filter(s=>s.who===l.to && s.endpoint!==skip).forEach(s=> items.push({ sub:{ endpoint:s.endpoint, keys:s.keys },
-      payload:{ title:l.title, body:l.body, tag:l.tag||l.cardId||'', url:`talk-pilot.html${l.to==='admin'?'':'?teacher='+encodeURIComponent(l.to)}${l.cardId?'#card-'+l.cardId:''}` } })));
+      payload:{ title:`[${(l.branch||curBranch())==='changwon'?'창원':'대구'}] ${l.title}`, icon:`talk-icon-${(l.branch||curBranch())==='changwon'?'changwon':'daegu'}.png`, body:l.body, tag:l.tag||l.cardId||'', url:`talk-pilot.html${l.to==='admin'?'':'?teacher='+encodeURIComponent(l.to)}${l.cardId?'#card-'+l.cardId:''}` } })));
     if(!items.length) return { sent:0, noSubs:true };
     const { data, error } = await sb.functions.invoke('send-push', { body:{ items } });
     if(error){ console.warn('push error', error); return { sent:0, error }; }
@@ -1394,7 +1507,7 @@ function cardBody(c){
   const by = PEOPLE[c.author]||'';
   if(c.type==='book'){ const s=(c.slots||[]).slice().sort((a,b)=>(a.date+hh(a.h)).localeCompare(b.date+hh(b.h)))[0];
     return `${(c.teachers||[]).map(t=>PEOPLE[t]).join('·')} 선생님 · ${s?fmtSD(s.date)+' '+hourKo(s.h)+'부터 ':''}${c.count||(c.slots||[]).length}회`; }
-  if(c.type==='pay') return `${c.amount||''} ${payMethod(c)||''} · ${by}`;
+  if(c.type==='pay') return `${won(payNum(c))}원 ${payMethod(c)||''} · ${by}`;
   if(c.type==='info') return `${short(c.text)} · ${by}`;
   return by;
 }
@@ -1406,11 +1519,11 @@ function notifyCard(c, kind){
   ids = [...new Set(ids)].filter(id=> id!==viewer || id==='admin');
   if(!ids.length) return;
   const title = cardTitle(c, kind), body = cardBody(c);
-  sendPush(ids.map(to=>({ to, title, body, cardId:c.id })));
+  sendPush(ids.map(to=>({ to, title, body, cardId:c.id, branch:c.branch })));
 }
 function notifyComment(c, text){
   const ids = [...new Set([c.author, ...(c.teachers||[]), 'admin'])].filter(id=> id && (id!==viewer || id==='admin'));
-  sendPush(ids.map(to=>({ to, title:`💬 댓글 · ${c.student|| (TYPES[c.type]||{}).label || ''}`, body:`${PEOPLE[viewer]}: ${short(text,80)}`, cardId:c.id, tag:'cm-'+c.id })));
+  sendPush(ids.map(to=>({ to, title:`💬 댓글 · ${c.student|| (TYPES[c.type]||{}).label || ''}`, body:`${PEOPLE[viewer]}: ${short(text,80)}`, cardId:c.id, tag:'cm-'+c.id, branch:c.branch })));
 }
 // 확인·♥ → 운영팀에만
 function notifyAdminOnly(c, head, verb){

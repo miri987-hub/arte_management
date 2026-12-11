@@ -229,6 +229,9 @@
   .hr-row{display:flex; gap:10px;} .hr-row .half{color:#6B7280;}
   .closed-tag{font-size:9px; font-weight:800; color:#fff; background:#B91C1C; border-radius:4px; padding:1px 4px;}
   .plan-l.clash{opacity:.45;} .adj.mine{background:#DBEAFE; color:#1E40AF;}
+  .pay-link{color:inherit; text-decoration:underline; font-weight:700; cursor:pointer;}
+  .ov-line.hold{color:#92400E;}
+  .talkreg .btn{display:inline-block; text-decoration:none;}
   .pilot-ribbon{position:sticky; top:0; z-index:9999; background:repeating-linear-gradient(135deg,#16A34A 0 22px,#15803D 22px 44px); color:#fff; text-align:center; font-weight:800; font-size:14px; letter-spacing:.5px; padding:8px 10px; box-shadow:0 2px 6px rgba(0,0,0,.15);}
   .pilot-ribbon small{font-weight:600; opacity:.9; margin-left:6px;}
   @media (max-width:600px){ .pilot-ribbon small{display:block; margin:2px 0 0; font-size:12px;} }
@@ -598,7 +601,7 @@ setInterval(async ()=>{
   }catch(e){
     console.error('background sync check failed', e);
   }
-}, 15000);
+}, 5000);
 
 // All date math below intentionally avoids new Date(str).toISOString() round-trips,
 // because that path silently shifts dates by one day for any timezone ahead of UTC
@@ -1234,6 +1237,7 @@ function getPaymentAlerts(){
     .map(s=> ({ session: s, studentName: studentName(s.studentId), dueDate: s.date }));
 }
 
+function talkPayUrl(s){ const q=[]; if(LINK_TEACHER_ID) q.push('teacher='+encodeURIComponent(LINK_TEACHER_ID)); q.push('new=pay'); q.push('sess='+encodeURIComponent(s.id)); return 'talk-pilot.html?'+q.join('&'); }
 function paymentAlertBannerHtml(){
   const alerts = getPaymentAlerts();
   if(alerts.length===0) return '';
@@ -1243,8 +1247,9 @@ function paymentAlertBannerHtml(){
       <span class="pay-banner-icon">⭐</span>
       <span class="pay-banner-title">결제 필요</span>
       <span class="pay-banner-list">${alerts.map(a=>
-        `${a.studentName}${a.dueDate < today ? ' (지남!)' : ''}`
+        `<a class="pay-link" href="${talkPayUrl(a.session)}" target="arte-talk" title="업무톡에 결제 올리기">${escapeHtml(a.studentName)}${a.dueDate < today ? ' (지남!)' : ''}</a>`
       ).join(', ')}</span>
+      <span class="muted" style="font-size:12px">· 이름을 누르면 업무톡 결제 쓰기로 넘어가요 (올리면 자동으로 결제완료)</span>
     </div>
   `;
 }
@@ -1258,7 +1263,7 @@ function renderSchedule(root){
   const teacherChips = currentRole === 'admin' ? `
     <div class="row" style="margin-bottom:4px">
       <button class="btn small ${scheduleTeacherFilter==='all' ? '' : 'secondary'}" data-teacher-filter="all">전체</button>
-      ${data.teachers.map(t=>`<button class="btn small ${scheduleTeacherFilter===t.id ? '' : 'secondary'}" data-teacher-filter="${t.id}">${t.name}</button>`).join('')}
+      ${data.teachers.filter(t=>!t.retired && t.role!=='manager').map(t=>`<button class="btn small ${scheduleTeacherFilter===t.id ? '' : 'secondary'}" data-teacher-filter="${t.id}">${t.name}</button>`).join('')}
     </div>
   ` : '';
 
@@ -1726,7 +1731,8 @@ function actionButtonsHTML(s){
   }
   const actStudent = studentById(s.studentId);
   if(sessionPaymentDue(s, actStudent)){
-    actions += `<button class="btn small warn" data-action="markpaid" data-id="${s.id}">⭐ 결제완료</button>`;
+    actions += `<a class="btn small warn" href="${talkPayUrl(s)}" target="arte-talk">⭐ 결제 올리기 (업무톡)</a>`;
+    actions += `<button class="btn small secondary" data-action="markpaid" data-id="${s.id}">완료 표시만</button>`;
   }
   if(sessionPaymentDone(s, actStudent)){
     actions += `<button class="btn small secondary" data-action="unmarkpaid" data-id="${s.id}">결제완료 취소</button>`;
@@ -1797,9 +1803,13 @@ function handleSessionAction(action, id){
   if(action==='delete'){
     openConfirmModal('이 수업을 삭제할까요? 부족해진 회차만큼 마지막 수업 다음 주로 보강 일정이 자동으로 채워져요.', ()=>{
       const studentId = session.studentId;
-      const templateTeacherId = session.teacherId;
-      const templateTime = session.time;
       data.sessions = data.sessions.filter(s=>s.id!==id);
+      // 보강은 지금 이어지고 있는 일정(마지막 수업)의 선생님·시간으로 잡아요.
+      // 예: 12/11 금 3시를 빼면 → 1/4부터 매주 월 2시 흐름의 다음 주 월 2시
+      const _rest = data.sessions.filter(s=>s.studentId===studentId && s.status!=='delayed_moved').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+      const _tpl = _rest.length ? _rest[_rest.length-1] : session;
+      const templateTeacherId = _tpl.teacherId;
+      const templateTime = _tpl.time;
 
       // The denominator (total registered sessions) never changes just because one
       // class got cancelled — the student is still owed that class. So instead of
@@ -1819,9 +1829,10 @@ function handleSessionAction(action, id){
           // second-to-last round, and +7 days from that lands exactly back on the
           // slot we just vacated — silently recreating the same class instead of
           // pushing a makeup one week further out.
-          let lastDate = remaining.length
-            ? [...remaining.map(s=>s.date), session.date].sort().slice(-1)[0]
-            : addDays(session.date, -7);
+          // 마지막 수업 날짜 기준으로 다음 주 같은 요일 (지운 수업이 마지막이면 그 날짜 기준)
+          let lastDate = [...remaining.filter(s=>s.status!=='delayed_moved').map(s=>s.date), session.date].sort().slice(-1)[0];
+          if(lastDate===session.date && _tpl!==session) lastDate = _tpl.date > session.date ? _tpl.date : session.date;
+          if(_tpl!==session && weekdayOf(lastDate)!==weekdayOf(_tpl.date)) lastDate = _tpl.date;
           for(let i=0;i<shortfall;i++){
             let candidate = addDays(lastDate, 7);
             let guard = 0;
@@ -2090,7 +2101,11 @@ function renderStudents(root){
     </div>
   `;
 
-  let html = registrationPanelHtml + `
+  // ★ 시범판: 신규 학생 등록은 업무톡에서만 (등록하면 여기 스케줄에도 바로 들어와요)
+  const talkRegHtml = currentRole !== 'admin' ? '' : `<div class="panel talkreg"><h3>신규 학생 등록은 업무톡에서 해요</h3>
+      <div class="muted" style="margin-bottom:10px">업무톡에서 예약을 올리면 이 스케줄 매니저에 자동으로 등록되고, 담당 선생님께 알림도 가요. 시간 변경·메모·회차 추가는 지금처럼 여기서 하면 돼요.</div>
+      <a class="btn" href="talk-pilot.html?new=book" target="arte-talk">💬 업무톡에서 신규 학생 등록하기</a></div>`;
+  let html = talkRegHtml + `<div style="display:none">` + registrationPanelHtml + `</div>` + `
     <div class="panel">
       <div class="row" style="justify-content:space-between; align-items:center; flex-wrap:wrap">
         <h3 style="margin:0">학생 목록 ${currentRole!=='admin' ? '· ' + teacherName(currentRole) + ' 강사만 보기' : ''}</h3>
@@ -3349,7 +3364,7 @@ function openBlockExceptionsModal(blockId){
 // 기존 학생·수업·강사 데이터의 모양은 그대로이고, 새 항목(workRules, retired)만 더해요.
 // =====================================================================
 const DAYN = ['일','월','화','수','목','금','토'];
-const HORIZON_WEEKS = 16, FIXED_MIN_WEEKS = 10, ONEOFF_DAYS = 56;
+const HORIZON_WEEKS = 26, FIXED_MIN_WEEKS = 10, FIXED_TAIL_WEEKS = 6, ONEOFF_DAYS = 56;   // 반년 앞까지 보고, 끝까지 이어지면 6주만 돼도 고정으로
 const hh2 = h=> String(Math.floor(h)).padStart(2,'0')+(h%1?':30':':00');
 const tH = t=>{ const [a,b]=String(t).split(':').map(Number); return a+(b||0)/60; };
 const hLabel = h=> `${Math.floor(h)}시${h%1?' 30분':''}`;
@@ -3362,16 +3377,49 @@ const teacherHasRules = t=> (data.workRules||[]).some(r=>r.teacherId===t);
 // 그날 근무(수업 가능) 시각 목록. 특정 날짜 설정 > 휴무·기간 > 매주 순서로 봐요.
 function workRangeOn(t, date){
   const dow = weekdayOf(date), mine = (data.workRules||[]).filter(r=>r.teacherId===t);
-  const span = r=> Array.from({length:Math.max(0,r.endH-r.startH)},(_,i)=>r.startH+i);
+  const span = r=> Array.from({length:Math.max(0,Math.ceil(r.endH-r.startH))},(_,i)=>r.startH+i);
   const dy = mine.filter(r=>r.mode==='day' && r.date===date);
-  if(dy.length) return { hours:[...new Set(dy.flatMap(r=>r.hours||[]))].sort((x,y)=>x-y) };
+  if(dy.length) return { hours:[...new Set(dy.flatMap(r=>r.hours||[]))].sort((x,y)=>x-y), ranges:[] };
   const sp = mine.filter(r=>(r.mode==='range'||r.mode==='off') && date>=r.startDate && date<=r.endDate);
-  if(sp.length){ const r=sp[sp.length-1]; return r.mode==='off'?null:{ hours:span(r) }; }
+  if(sp.length){ const r=sp[sp.length-1]; return r.mode==='off'?null:{ hours:span(r), ranges:[[r.startH,r.endH]] }; }
   const wk = mine.filter(r=>r.mode==='weekly' && r.weekdays.includes(dow) && date>=r.startDate && (!r.endDate||date<=r.endDate));
-  if(!wk.length) return null; return { hours:span(wk[wk.length-1]) };
+  if(!wk.length) return null; const r=wk[wk.length-1]; return { hours:span(r), ranges:[[r.startH,r.endH]] };
 }
+// 근무시간 안인지: 매주 11~21시면 19시 30분 시작(20시 20분 끝)도 안으로 봐요
+const inWork = (r,h)=> !!r && (r.hours.includes(h) || (r.ranges||[]).some(([a,b])=> h>=a && h+1<=b));
+// ---- 빠른 계산용 색인 (수업이 많아도 가능시간 계산이 느려지지 않게)
+let _ix = { sig:null, booked:null, holds:null };
+function ixSig(){ return (data.sessions||[]).length+'|'+(data.students||[]).length+'|'+(typeof lastLoadedAt!=='undefined'?lastLoadedAt:'')+'|'+todayStr(); }
+function ix(){
+  const sig = ixSig(); if(_ix.sig===sig) return _ix;
+  const booked = new Map();
+  (data.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved') return; const k=s.teacherId+'|'+s.date; (booked.get(k)||booked.set(k,[]).get(k)).push(tH(s.time)); });
+  _ix = { sig, booked, holds: buildHolds(data, todayStr()) };
+  return _ix;
+}
+// ★ 대구점 연장 대기: 8주 과정은 7회차, 4주는 3회차, 12주는 10회차 수업이 지나기 전까지
+//   마지막 수업 다음 주부터 같은 요일·시간은 '가능'으로 올리지 않아요 (연장할 수도 있으니까)
+const EXT_RELEASE = { 4:3, 8:7, 12:10 };
+const extRelease = n=> EXT_RELEASE[n] || (n<=8 ? n-1 : n-2);
+function buildHolds(d, today){
+  const tb = {}; (d.teachers||[]).forEach(t=> tb[t.id] = t.branch||'daegu');
+  const by = {}; (d.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved') return; (by[s.studentId]=by[s.studentId]||[]).push(s); });
+  const holds = [];
+  (d.students||[]).forEach(st=>{
+    const list = (by[st.id]||[]).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    if(!list.length) return;
+    const last = list[list.length-1];
+    if(last.date < today || tb[last.teacherId]!=='daegu') return;
+    const n = +st.totalSessions || list.length; if(n<3) return;
+    const rel = list[Math.min(extRelease(n), list.length)-1];
+    if(!rel || rel.date <= today) return;        // 연장 확인 회차가 지났으면 풀어요
+    holds.push({ t:last.teacherId, dow:weekdayOf(last.date), time:last.time, after:last.date, until:rel.date, round:extRelease(n), student:st.name, n });
+  });
+  return holds;
+}
+const holdHit = (t,date,h)=> ix().holds.find(x=> x.t===t && x.dow===weekdayOf(date) && date>x.after && Math.abs(tH(x.time)-h)<1) || null;
 function hourBooked(t, date, h){
-  return data.sessions.some(s=> s.teacherId===t && s.date===date && s.status!=='delayed_moved' && Math.abs(tH(s.time)-h)<1);
+  const l = ix().booked.get(t+'|'+date); return !!l && l.some(x=> Math.abs(x-h)<1);
 }
 function hourBlocked(t, date, h){
   const time = hh2(h);
@@ -3381,9 +3429,10 @@ function slotStatus(t, date, h){
   if(date < todayStr()) return 'past';
   if(closureOn(date, t)) return 'closed';
   const r = workRangeOn(t, date);
-  if(!r || !r.hours.includes(h)) return 'out';
+  if(!inWork(r,h)) return 'out';
   if(hourBooked(t,date,h)) return 'booked';
   if(hourBlocked(t,date,h)) return 'blocked';
+  if(holdHit(t,date,h)) return 'hold';
   return 'open';
 }
 function computeAvailability(t){
@@ -3400,7 +3449,7 @@ function computeAvailability(t){
         // 휴원 주(설·추석 등)는 몇 주든 끊지 않고 '제외'로, 그 밖에 막힌 주는 한 주까지만 '제외'로
         while(k<HORIZON_WEEKS){ if(open[k]){cnt++;last=k;k++;} else if(shut[k]){exc.push(k);k++;} else if(k+1<HORIZON_WEEKS&&(open[k+1]||shut[k+1])){exc.push(k);k++;} else break; }
         exc = exc.filter(i=>i<last);
-        if(cnt>=FIXED_MIN_WEEKS){ fixed.push({dow,h,start:dates[start],last:dates[last],ongoing:last>=HORIZON_WEEKS-1,exc:exc.map(i=>dates[i])}); for(let i=start;i<=last;i++) covered.add(dates[i]+'|'+h); }
+        if(cnt>=FIXED_MIN_WEEKS || (last>=HORIZON_WEEKS-1 && cnt>=FIXED_TAIL_WEEKS)){ fixed.push({dow,h,start:dates[start],last:dates[last],ongoing:last>=HORIZON_WEEKS-1,exc:exc.map(i=>dates[i])}); for(let i=start;i<=last;i++) covered.add(dates[i]+'|'+h); }
         w=last+1;
       }
     }
@@ -3489,8 +3538,9 @@ function renderAvail(root){
       <div class="ov-head"><b>${escapeHtml(t.name)}</b><span><button class="btn small secondary" data-copy="${t.id}">카톡 복사</button>${isAdmin?` <button class="btn small ${t.id===availTeacher?'':'secondary'}" data-at="${t.id}">시간 설정</button>`:''}</span></div>
       <div class="ov-sec">고정 가능 시간</div>${a.fixedLines.length ? a.fixedLines.map(g=>`<div class="ov-line">${fixedHtml(g)}</div>`).join('') : '<div class="ov-none">없음</div>'}
       <div class="ov-sec">하루 가능 시간 (8주)</div>${od.length ? od.map(d=>`<div class="ov-line">${fmtMD(d)} ${DAYN[weekdayOf(d)]} ${hoursKo(a.oneOff[d])}</div>`).join('') : '<div class="ov-none">없음</div>'}
+      ${isAdmin ? (()=>{ const hs=ix().holds.filter(x=>x.t===t.id); return hs.length?`<div class="ov-sec">⏳ 연장 확인 중 (아직 가능시간에 안 올림)</div>${hs.map(x=>`<div class="ov-line hold">매주 ${DAYN[x.dow]} ${hourKo(tH(x.time))} · ${escapeHtml(x.student)} ${x.n}회 과정 <span class="muted">· ${fmtDateShort(x.until)} ${x.round}회차 지나면 자동으로 올라가요</span></div>`).join('')}`:''; })() : ''}
     </div>`; }).join('') || '<div class="empty">이 지점에 강사가 없어요. 강사 관리에서 지점을 지정해주세요.</div>'}</div>
-    <div class="note">고정: 같은 요일·시간이 10주 이상 매주 비어 있을 때 · 딱 한 주만 막히면 (○월 ○일 제외) · 근무시간에서 쉬는시간과 예약된 수업을 뺀 시간만 '가능'이에요.</div>`;
+    <div class="note">고정: 같은 요일·시간이 10주 이상 매주 비어 있을 때 (반년 앞까지 확인 · 끝까지 계속 비면 6주부터) · 딱 한 주만 막히면 (○월 ○일 제외) · 근무시간에서 쉬는시간과 예약된 수업을 뺀 시간만 '가능'이에요.</div>`;
 
   const others = activeTeachers().filter(inBranch);
   if(isAdmin && availTeacher){
@@ -3911,7 +3961,7 @@ async function pushBookingCard(card){
     const body = `${card.teachers.map(teacherName).join('·')} 선생님 · ${s0?`${p.m}/${p.d}(${DAYN[weekdayOf(s0.date)]}) ${hourKo(s0.h)}부터 `:''}${card.count||card.slots.length}회`;
     const items = [];
     ids.forEach(id=> subs.filter(x=>x.who===id && x.endpoint!==skip).forEach(x=> items.push({ sub:{ endpoint:x.endpoint, keys:x.keys },
-      payload:{ title:`📅 새 예약 · ${card.student}`, body, tag:card.id, url:`talk-pilot.html${id==='admin'?'':'?teacher='+encodeURIComponent(id)}#card-${card.id}` } })));
+      payload:{ title:`[${card.branch==='changwon'?'창원':'대구'}] 📅 새 예약 · ${card.student}`, icon:`talk-icon-${card.branch==='changwon'?'changwon':'daegu'}.png`, body, tag:card.id, url:`talk-pilot.html${id==='admin'?'':'?teacher='+encodeURIComponent(id)}#card-${card.id}` } })));
     if(!items.length) return;
     const { data: res } = await supabaseClient.functions.invoke('send-push', { body:{ items } });
     const rs = (res&&res.results)||[];
