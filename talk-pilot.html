@@ -309,6 +309,18 @@
   .prefill{background:#FEF3C7; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:13px;}
   .rn{display:inline-block; font-size:11.5px; font-weight:700; color:#1E40AF; background:#DBEAFE; border-radius:5px; padding:0 5px; margin-left:3px;}
   input.tin{width:84px; text-align:center; font-weight:700;} input.tin.bad{border-color:#DC2626 !important; background:#FEF2F2;}
+  .chg{background:#F8FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:10px 12px; margin:-2px 0 12px;}
+  .chg-h{font-weight:800; font-size:13.5px; margin-bottom:6px;}
+  .chg-r{border-top:1px dashed #E2E8F0; padding:6px 0;} .chg-r:first-of-type{border-top:0;} .chg-r label{cursor:pointer;}
+  .chg-r.on{background:#EFF6FF; margin:0 -6px; padding:6px; border-radius:8px;}
+  .chg-o{margin:6px 0 2px 22px; display:flex; flex-wrap:wrap; gap:4px 10px; align-items:center; font-size:13px;}
+  .chg-o .chip-r{display:inline-flex; gap:4px; align-items:center;}
+  .chg-to{flex-basis:100%; display:flex; gap:6px; align-items:center; flex-wrap:wrap;} .chg-to input[type=date]{padding:5px 6px;} .chg-to select{padding:5px 6px;}
+  .chgv{margin-top:4px;} .chg-st{display:inline-block; font-size:12px; font-weight:800; border-radius:6px; padding:2px 8px;}
+  .chg-st.ok{background:#DCFCE7; color:#166534;} .chg-st.wait{background:#FEF3C7; color:#92400E;} .chg-st.no{background:#F3F4F6; color:#6B7280;}
+  .chg-t{border-collapse:collapse; margin-top:6px; font-size:14px;} .chg-t td{padding:4px 6px 4px 0; vertical-align:baseline;}
+  .chg-t .fromc{color:#6B7280; text-decoration:line-through;} .chg-t .arr{color:#9CA3AF;} .chg-t .cx{color:#B91C1C;}
+  .chg-act{margin-top:8px;} .chg-err{color:#B91C1C; font-size:12.5px; margin-bottom:6px;}
 </style>
 </head>
 <body>
@@ -819,7 +831,7 @@ function cardHtml(c){
     const tw = c.tag==='취소'?'cancel':c.tag==='일정변경'?'change':'';
     return `<div id="card-${c.id}" class="card big ${unread?'unread':''}">
       <div class="top"><span class="badge ${T.cls}">일정·안내</span><span class="tagword ${tw}">${c.tag}</span>${c.student?`<span class="stu big" data-stu="${esc(c.student)}">${esc(c.student)}</span>`:''}${time}</div>
-      <div class="text">${esc(c.text)}</div>
+      ${c.chg ? chgCardHtml(c) : `<div class="text">${esc(c.text)}</div>`}
       <div class="kv" style="margin-top:6px"><div class="k">강사</div><div class="v">${who}</div></div>${foot}</div>`;
   }
   return `<div id="card-${c.id}" class="card">
@@ -827,6 +839,20 @@ function cardHtml(c){
     <div class="text">${c.avail.add.map(a=>`<span class="diff-add">+ ${esc(a)}</span>`).join('\n')}${c.avail.add.length&&c.avail.del.length?'\n':''}${c.avail.del.map(a=>`<span class="diff-del">− ${esc(a)}</span>`).join('\n')}</div></div>`;
 }
 
+function chgCardHtml(c){
+  const st = c.chg.status;
+  const badge = st==='applied' ? `<span class="chg-st ok">✅ 스케줄에 반영됨${c.chg.by&&c.chg.by!==c.author?' · '+esc(PEOPLE[c.chg.by])+' 승인':''}</span>`
+    : st==='rejected' ? `<span class="chg-st no">반려됨</span>` : st==='applying' ? `<span class="chg-st wait">반영 중…</span>` : `<span class="chg-st wait">⏳ 운영팀 승인 대기</span>`;
+  const rows = c.chg.items.map(it=>{
+    const to = it.act==='move' ? `<b>${fmtSD(it.to.date)} ${hourKo(it.to.h)}</b>${it.to.t!==it.from.t?` <span class="muted">(${esc(PEOPLE[it.to.t]||'')} 선생님)</span>`:''}`
+      : it.act==='delay' ? `<b>딜레이</b> <span class="muted">맨 뒤로${it.result?` → ${fmtSD(it.result.date)} ${hourKo(it.result.h)}`:''}</span>` : `<b class="cx">취소</b>`;
+    return `<tr><td><span class="rn">${it.from.r||'?'}/${it.from.tr||'?'}</span></td><td class="fromc">${fmtSD(it.from.date)} ${hourKo(it.from.h)}</td><td class="arr">→</td><td>${to}</td></tr>`;
+  }).join('');
+  const note = c.text ? `<div class="text" style="margin-top:6px">${esc(c.text)}</div>` : '';
+  const acts = st==='pending' && isAdmin() ? `<div class="chg-act">${c.chg.err?`<div class="chg-err">${esc(c.chg.err)}</div>`:''}<button class="btn" data-approve="${c.id}">승인하고 스케줄에 반영</button> <button class="btn secondary" data-reject="${c.id}">반려</button></div>`
+    : st==='pending' ? `<div class="muted" style="font-size:12px; margin-top:4px">운영팀이 승인하면 스케줄에 반영돼요.</div>` : '';
+  return `<div class="chgv">${badge}<table class="chg-t">${rows}</table>${note}${acts}</div>`;
+}
 function bindCards(){
   document.querySelectorAll('[data-stu]').forEach(el=> el.onclick=()=>{ query=el.dataset.stu; section='all'; scope=isAdmin()?'all':'all'; render(); window.scrollTo(0,0); });
   document.querySelectorAll('[data-hist]').forEach(el=> el.onclick=()=>{ openHist[el.dataset.hist]=!openHist[el.dataset.hist]; render(); });
@@ -842,6 +868,19 @@ function bindCards(){
     const cc=cards.find(x=>x.id===id); cc.comments.push({who:viewer,at:'방금',text:v}); addEvent(viewer,'comment',cc,v); render(); notifyComment(cc, v);
   });
   document.querySelectorAll('[data-edit]').forEach(b=> b.onclick=()=> openComposer(cards.find(x=>x.id===b.dataset.edit)));
+  document.querySelectorAll('[data-approve]').forEach(b=> b.onclick=()=>{
+    const c=cards.find(x=>x.id===b.dataset.approve); if(!c||!c.chg) return;
+    if(!confirm(`${c.student} 일정변경을 승인하고 스케줄 매니저에 반영할까요?\n\n${c.chg.items.map(chgLine).join('\n')}`)) return;
+    applyChg(c);
+  });
+  document.querySelectorAll('[data-reject]').forEach(b=> b.onclick=()=>{
+    const c=cards.find(x=>x.id===b.dataset.reject); if(!c||!c.chg) return;
+    const why = prompt('반려 이유 (선택 · 선생님께 댓글로 남겨요)', '');
+    if(why===null) return;
+    c.chg.status='rejected'; c.chg.by=viewer; if(why.trim()) c.comments.push({who:viewer, at:'방금', text:'반려: '+why.trim()});
+    render(); toast('반려했어요.');
+    sendPush([{ to:c.author, title:`↩ 일정변경 반려 · ${c.student}`, body: why.trim()||'운영팀이 반려했어요', cardId:c.id, branch:c.branch }]);
+  });
   document.querySelectorAll('[data-del]').forEach(b=> b.onclick=()=>{
     const c=cards.find(x=>x.id===b.dataset.del); if(!c) return;
     const what = c.type==='book' ? `${c.student} 예약 카드` : c.type==='pay' ? `${c.student} 결제 카드` : '이 글';
@@ -909,6 +948,50 @@ async function registerToSchedule(c){
 }
 
 let PREFILL = null;
+const chgLine = it=> `${it.from.r||'?'}/${it.from.tr||'?'}회차 ${fmtSD(it.from.date)} ${hourKo(it.from.h)}${it.from.t?'('+(PEOPLE[it.from.t]||'')+')':''} → ` + (it.act==='move' ? `${fmtSD(it.to.date)} ${hourKo(it.to.h)}${it.to.t!==it.from.t?' ('+(PEOPLE[it.to.t]||'')+' 선생님)':''}` : it.act==='delay' ? `딜레이 (맨 뒤로${it.result?': '+fmtSD(it.result.date)+' '+hourKo(it.result.h):''})` : '취소');
+async function applyChg(card){
+  let why = '';
+  card.chg.status = 'applying'; render();
+  const ok = await mutateSched(d=>{
+    why = '';
+    const stuId = card.studentId; const stu = d.students.find(x=>x.id===stuId);
+    const busy = (t,date,time,except)=> d.sessions.some(x=>x.id!==except && x.teacherId===t && x.date===date && x.time===time && x.status!=='delayed_moved') || closureOn(date,t) || blockHit(t,date,time);
+    for(const it of card.chg.items){
+      const s = d.sessions.find(x=>x.id===it.sessId);
+      if(!s){ why = `${fmtSD(it.from.date)} 회차가 스케줄에 없어요 (이미 바뀌었을 수 있어요)`; return false; }
+      if(it.act==='move'){
+        if(busy(it.to.t, it.to.date, hh(it.to.h), s.id)){ why = `${fmtSD(it.to.date)} ${hourKo(it.to.h)}에 이미 다른 일정이 있어요`; return false; }
+        s.date = it.to.date; s.time = hh(it.to.h); s.teacherId = it.to.t;
+      }
+    }
+    for(const it of card.chg.items){
+      if(it.act==='move') continue;
+      d.sessions = d.sessions.filter(x=>x.id!==it.sessId);
+      if(it.act==='cancel'){
+        if(stu){ stu.totalSessions = Math.max(0,(stu.totalSessions||1)-1); if(Array.isArray(stu.pkgs)&&stu.pkgs.length) stu.pkgs[stu.pkgs.length-1] = Math.max(0, stu.pkgs[stu.pkgs.length-1]-1); }
+      } else {
+        // 딜레이: 지금 이어지는 일정(마지막 수업)의 요일·시간·선생님으로 맨 뒤에 하나
+        const rest = d.sessions.filter(x=>x.studentId===stuId && x.status!=='delayed_moved').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+        const tpl = rest.length ? rest[rest.length-1] : { date:it.from.date, time:hh(it.from.h), teacherId:it.from.t };
+        let cand = addDays(tpl.date > it.from.date ? tpl.date : it.from.date, 7), g=0;
+        if(weekdayOf(cand)!==weekdayOf(tpl.date)) cand = addDays(tpl.date,7);
+        while(busy(tpl.teacherId, cand, tpl.time) && g<26){ cand = addDays(cand,7); g++; }
+        d.sessions.push({ id:'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), studentId:stuId, teacherId:tpl.teacherId, date:cand, time:tpl.time, round:0, totalRounds:0, status:'scheduled', paid:false });
+        it.result = { date:cand, h:tH(tpl.time), t:tpl.teacherId };
+      }
+    }
+    renumberRounds(d, stuId);
+    return true;
+  });
+  if(ok){
+    card.chg.status = 'applied'; card.chg.by = viewer; card.chg.at = new Date().toISOString();
+    render(); toast('스케줄 매니저(시범판)에 반영했어요.');
+    if(card.author!==viewer) sendPush([{ to:card.author, title:`✅ 일정변경 반영됨 · ${card.student}`, body: short(card.chg.items.map(chgLine).join(' / '),90), cardId:card.id, branch:card.branch }]);
+  } else {
+    card.chg.status = 'pending'; card.chg.err = why || '저장이 겹쳤어요. 다시 눌러주세요.';
+    render(); toast(`반영하지 못했어요: ${card.chg.err}`);
+  }
+}
 // 이 지점 학생 이름 목록 (결제 쓸 때 고르기)
 function stuOptions(){
   const d = schedData||{}; const tb={}; (d.teachers||[]).forEach(t=>tb[t.id]=t.branch||'daegu');
@@ -1233,12 +1316,57 @@ function openComposer(edit, source){
       <div class="field"><label>메모 (선택)</label><textarea id="fNote" rows="2">${esc(c?c.note:'')}</textarea></div>
       ${isAdmin()?`<label class="chkline nocopy-chk"><input type="checkbox" id="fNoCopy" ${c&&c.noCopy?'checked':''}> 복사X <span class="muted">— 월별 엑셀 복사에서 이 학생 빼기 (운영팀만 보여요)</span></label>`:''}`;
   }
+  // ===== 일정변경 → 스케줄 바로 반영 (선생님은 운영팀 승인 후)
+  const chgSel = {};   // 세션id → { on, act:'move'|'delay'|'cancel', date, h, t }
+  let chgStu = null;
+  function chgSessions(stuId){
+    const d = schedData||{};
+    return (d.sessions||[]).filter(x=>x.studentId===stuId && x.status!=='delayed_moved' && x.date>=addDays(TODAY,-7)).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).slice(0,24);
+  }
+  function readChg(){
+    sh.querySelectorAll('[data-cs]').forEach(el=>{ const o=chgSel[el.dataset.cs]=chgSel[el.dataset.cs]||{}; o.on=el.checked; });
+    sh.querySelectorAll('[data-ca]').forEach(el=>{ if(el.checked){ chgSel[el.dataset.ca.split('|')[0]].act = el.value; } });
+    sh.querySelectorAll('[data-cd]').forEach(el=>{ chgSel[el.dataset.cd].date = el.value; });
+    sh.querySelectorAll('[data-ch]').forEach(el=>{ const v=parseT(el.value); chgSel[el.dataset.ch].h = v; chgSel[el.dataset.ch].hRaw = el.value; });
+    sh.querySelectorAll('[data-ct]').forEach(el=>{ chgSel[el.dataset.ct].t = el.value; });
+  }
+  function drawChg(){
+    const box = document.getElementById('chgBox'); if(!box) return;
+    const tag = rv('fTag'); const name = (val('fStudent')||'').trim().replace(/님$/,'');
+    if(tag==='안내'){ box.innerHTML=''; return; }
+    const d = schedData||{}; const cands = (d.students||[]).filter(x=>x.name===name);
+    if(!name){ box.innerHTML = `<div class="chg"><div class="muted">학생을 고르면 그 학생의 회차가 나와요. 회차를 체크하면 스케줄에 바로 반영돼요${isAdmin()?'':' (운영팀 승인 후)'}.</div></div>`; return; }
+    if(!cands.length){ box.innerHTML = `<div class="chg"><div class="muted">스케줄 매니저에서 '${esc(name)}' 학생을 찾지 못했어요. 목록에서 골라주세요. (글만 올리는 건 그대로 돼요)</div></div>`; chgStu=null; return; }
+    const stu = cands.length===1 ? cands[0] : cands.find(x=> chgSessions(x.id).some(y=>ALL_TEACHERS[y.teacherId] && ALL_TEACHERS[y.teacherId].branch===curBranch())) || cands[0];
+    if(!chgStu || chgStu.id!==stu.id){ chgStu = stu; Object.keys(chgSel).forEach(k=>delete chgSel[k]); }
+    const list = chgSessions(stu.id);
+    const tOptsB = sel=> Object.keys(ALL_TEACHERS).filter(id=>ALL_TEACHERS[id].branch===curBranch() && ALL_TEACHERS[id].role!=='manager').map(id=>`<option value="${id}" ${id===sel?'selected':''}>${esc(PEOPLE[id])}</option>`).join('');
+    box.innerHTML = `<div class="chg"><div class="chg-h">🔁 스케줄 변경할 회차 <span class="muted">${isAdmin()?'· 올리면 스케줄에 바로 반영돼요':'· 운영팀이 승인하면 스케줄에 반영돼요'}</span></div>
+      ${list.length ? list.map(x=>{ const o=chgSel[x.id]||{}; const act=o.act||(tag==='취소'?'cancel':'move'); const H=tH(x.time);
+        return `<div class="chg-r ${o.on?'on':''}"><label><input type="checkbox" data-cs="${x.id}" ${o.on?'checked':''}> <span class="rn">${x.round||'?'}/${x.totalRounds||'?'}</span> <b>${fmtSD(x.date)}</b> ${hourKo(H)} · ${esc(PEOPLE[x.teacherId]||'')}${x.date<TODAY?' <span class="muted">(지난 수업)</span>':''}</label>
+          ${o.on?`<div class="chg-o">
+            <label class="chip-r"><input type="radio" name="ca_${x.id}" data-ca="${x.id}|m" value="move" ${act==='move'?'checked':''}> 날짜·시간 변경</label>
+            <label class="chip-r"><input type="radio" name="ca_${x.id}" data-ca="${x.id}|d" value="delay" ${act==='delay'?'checked':''}> 딜레이 (맨 뒤로)</label>
+            <label class="chip-r"><input type="radio" name="ca_${x.id}" data-ca="${x.id}|c" value="cancel" ${act==='cancel'?'checked':''}> 취소 (빼기만)</label>
+            ${act==='move'?`<div class="chg-to">→ <input type="date" data-cd="${x.id}" value="${o.date||x.date}"> ${tIn(`data-ch="${x.id}"`, o.h!=null?o.h:H)} <select data-ct="${x.id}">${tOptsB(o.t||x.teacherId)}</select></div>`
+              : act==='delay' ? `<div class="muted chg-to">이 회차를 빼고, 마지막 수업 다음 주 같은 요일·시간에 하나 붙여요 (휴원일·쉬는시간은 건너뛰어요)</div>`
+              : `<div class="muted chg-to">이 회차를 빼기만 해요 (총 회차가 하나 줄어요)</div>`}
+          </div>`:''}</div>`; }).join('') : '<div class="muted">앞으로 남은 회차가 없어요.</div>'}
+    </div>`;
+    box.querySelectorAll('input,select').forEach(el=> el.onchange=()=>{ readChg(); setTimeout(drawChg, 0); });
+  }
+  function bindChg(){
+    const fs=document.getElementById('fStudent'); if(fs){ fs.onchange=()=>drawChg(); fs.oninput=()=>{ if((schedData&&schedData.students||[]).some(x=>x.name===fs.value.trim())) drawChg(); }; }
+    sh.querySelectorAll('[name=fTag]').forEach(r=> r.addEventListener('change', drawChg));
+    drawChg();
+  }
   function infoForm(){
     return `
       <div class="field"><label>말머리</label>${radio('fTag',['일정변경','취소','안내'], c?c.tag:'안내')}</div>
-      <div class="field"><label>학생 (선택)</label><input id="fStudent" value="${esc(c?c.student:'')}"></div>
+      <div class="field"><label>학생 ${c?'(선택)':'(일정변경·취소는 학생을 고르면 회차가 나와요)'}</label><input id="fStudent" list="stuList" autocomplete="off" placeholder="이름 일부를 치면 목록이 나와요" value="${esc(c?c.student:'')}"><datalist id="stuList">${stuOptions()}</datalist></div>
+      ${c ? (c.chg ? `<div class="muted" style="margin:-4px 0 10px">스케줄 변경 내용은 수정할 수 없어요. 바꾸려면 새로 올려주세요.</div>` : '') : `<div id="chgBox"></div>`}
       <div class="field"><label>강사 지정 (같이 수업 들어가는 강사도 · 아무도 안 고르면 전체 공지)</label>${teacherPills(c?c.teachers:(isAdmin()?[]:[viewer]))}</div>
-      <div class="field"><label>내용</label><textarea id="fText" rows="4" placeholder="예: 1/9 → 1/7(월) 오후 1시 보강으로 조율">${esc(c?c.text:'')}</textarea></div>`;
+      <div class="field"><label>내용 ${c?'':'<span class="muted" style="font-weight:400">(회차를 고르면 비워둬도 자동으로 적혀요)</span>'}</label><textarea id="fText" rows="3" placeholder="예: 학생 사정으로 변경">${esc(c?c.text:'')}</textarea></div>`;
   }
 
   function draw(){
@@ -1260,6 +1388,7 @@ function openComposer(edit, source){
       const f=document.getElementById('depPayField'); if(f) f.style.display = dAmt ? '' : 'none'; };
     if(am){ am.oninput=syncAmt; sh.querySelectorAll('[name=fDepAmt],[name=fDepPay]').forEach(r=> r.onchange=syncAmt); syncAmt(); }
     document.getElementById('fCancel').onclick=()=>{ if(type==='book' && !c){ grab(); saveDraft(); } bd.classList.remove('show'); };
+    if(type==='info' && !c) bindChg();
     const dn=document.getElementById('draftNew'); if(dn) dn.onclick=()=>{ clearDraft(); bd.classList.remove('show'); openComposer(null, source); };
     document.getElementById('fSave').onclick=save;
     if(type==='book' && (!c || editingBook)) bindBook();
@@ -1301,14 +1430,33 @@ function openComposer(edit, source){
       if(!(parseFloat(val('fAmtM'))>0)) return toast('금액을 입력해주세요. (만원 단위 숫자만, 예: 33)');
       const m=rv('fMethod'); Object.assign(base,{ date:val('fDate'), kind:rv('fKind'), amountNum:Math.round((parseFloat(val('fAmtM'))||0)*10000), amount:won(Math.round((parseFloat(val('fAmtM'))||0)*10000)), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote') });
     } else {
-      if(!val('fText')) return toast('내용을 입력해주세요.');
-      Object.assign(base,{ tag:rv('fTag'), text:val('fText') });
+      readChg();
+      const items = chgStu ? chgSessions(chgStu.id).filter(x=>(chgSel[x.id]||{}).on).map(x=>{ const o=chgSel[x.id]; const act=o.act||(rv('fTag')==='취소'?'cancel':'move');
+        return { sessId:x.id, act, from:{ date:x.date, h:tH(x.time), t:x.teacherId, r:x.round, tr:x.totalRounds }, to: act==='move' ? { date:o.date||x.date, h:o.h, t:o.t||x.teacherId } : null }; }) : [];
+      for(const it of items){
+        if(it.act!=='move') continue;
+        if(it.to.h==null) return toast(`${fmtSD(it.from.date)} 회차의 바꿀 시간을 17:30처럼 써주세요.`);
+        if(it.to.date===it.from.date && it.to.h===it.from.h && it.to.t===it.from.t) return toast(`${fmtSD(it.from.date)} 회차는 바뀐 게 없어요.`);
+        const same = sessions.find(x=>x.teacherId===it.to.t && x.date===it.to.date && x.time===hh(it.to.h) && x.studentId!==chgStu.id);
+        const e = same ? `같은 시간에 타 학생이 있어요 (${same.student})` : (closureOn(it.to.date,it.to.t) ? '학원 휴원일' : blockHit(it.to.t,it.to.date,hh(it.to.h)) ? '쉬는시간/불가시간' : null);
+        if(e) return toast(`${fmtSD(it.to.date)} ${hourKo(it.to.h)} ${PEOPLE[it.to.t]} — ${e}. 다른 시간으로 골라주세요.`);
+        if(items.some(o=>o!==it && o.act==='move' && o.to.date===it.to.date && o.to.h===it.to.h && o.to.t===it.to.t)) return toast('바꿀 시간 두 개가 겹쳐요.');
+      }
+      const autoText = items.map(chgLine).join('\n');
+      if(!val('fText') && !items.length) return toast('내용을 입력해주세요.');
+      Object.assign(base,{ tag:rv('fTag'), text: val('fText') || (items.length ? '' : autoText) });
+      if(items.length){
+        base.student = chgStu.name; base.studentId = chgStu.id;
+        if(!base.teachers.length) base.teachers = [...new Set(items.flatMap(it=>[it.from.t, it.to&&it.to.t]).filter(Boolean))];
+        base.chg = { items, status: isAdmin() ? 'applying' : 'pending' };
+      }
     }
     if(type==='pay' && PREFILL && PREFILL.sessId){ base.sessId = PREFILL.sessId; }
     if(type==='pay'){ const sid = studentIdByName(base.student); if(sid) base.studentId = sid; }
     if(type==='pay') PREFILL = null;
     cards.push(base); addEvent(viewer,'post',base); bd.classList.remove('show'); notifyCard(base,'new');
     if(type==='pay' && base.amountType!=='예약금') markPaidInSched(base);
+    if(base.chg && isAdmin()) applyChg(base);
     const to=recipients(base).map(r=>PEOPLE[r]);
     toast(to.length?`${to.join('·')}에게 알림이 가요.`:'전체 공지로 올렸어요.'); render();
   }
@@ -1563,6 +1711,8 @@ function cardTitle(c, kind){
   const ed = kind==='edit' ? '수정 · ' : '';
   if(c.type==='book') return `📅 ${kind==='edit'?'예약 수정':'새 예약'} · ${c.student||''}`;
   if(c.type==='pay') return `💳 결제 ${ed}· ${c.student||''}`;
+  if(c.type==='info' && c.chg && c.chg.status==='pending') return `🔁 일정변경 승인 요청 · ${c.student||''}`;
+  if(c.type==='info' && c.chg) return `🔁 일정변경 · ${c.student||''}`;
   if(c.type==='info') return `📢 ${c.tag||'안내'}${kind==='edit'?' 수정':''}${c.student?' · '+c.student:(!(c.teachers||[]).length?' · 전체 공지':'')}`;
   return `💬 업무톡 ${ed}`;
 }
@@ -1571,7 +1721,7 @@ function cardBody(c){
   if(c.type==='book'){ const s=(c.slots||[]).slice().sort((a,b)=>(a.date+hh(a.h)).localeCompare(b.date+hh(b.h)))[0];
     return `${(c.teachers||[]).map(t=>PEOPLE[t]).join('·')} 선생님 · ${s?fmtSD(s.date)+' '+hourKo(s.h)+'부터 ':''}${c.count||(c.slots||[]).length}회`; }
   if(c.type==='pay') return `${won(payNum(c))}원 ${payMethod(c)||''} · ${by}`;
-  if(c.type==='info') return `${short(c.text)} · ${by}`;
+  if(c.type==='info') return `${short(c.text || (c.chg ? c.chg.items.map(chgLine).join(' / ') : ''))} · ${by}`;
   return by;
 }
 function notifyCard(c, kind){
