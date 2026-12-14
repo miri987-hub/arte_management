@@ -232,6 +232,7 @@
   .pay-link{color:inherit; text-decoration:underline; font-weight:700; cursor:pointer;}
   .ov-line.hold{color:#92400E;}
   .talkreg .btn{display:inline-block; text-decoration:none;}
+  .newpkg{display:block; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:8px 10px; margin:6px 0 10px; font-size:13px; cursor:pointer;}
   .pilot-ribbon{position:sticky; top:0; z-index:9999; background:repeating-linear-gradient(135deg,#16A34A 0 22px,#15803D 22px 44px); color:#fff; text-align:center; font-weight:800; font-size:14px; letter-spacing:.5px; padding:8px 10px; box-shadow:0 2px 6px rgba(0,0,0,.15);}
   .pilot-ribbon small{font-weight:600; opacity:.9; margin-left:6px;}
   @media (max-width:600px){ .pilot-ribbon small{display:block; margin:2px 0 0; font-size:12px;} }
@@ -945,16 +946,46 @@ function buildConflictAlert(conflictItems){
 // Recomputes a student's round numbers (1/N, 2/N ...) based on chronological
 // date+time order. Call this any time a student's sessions change date/time,
 // or a session is added/removed, so "n/N" always matches the actual schedule order.
+
+// 연장 과정 나누기: student.pkgs = [8, 8] 이면 날짜순으로 앞 8개가 1번째 과정, 다음 8개가 2번째 과정
+function splitPkgs(student, sorted){
+  const sizes = (student && Array.isArray(student.pkgs) && student.pkgs.length>1) ? student.pkgs : null;
+  if(!sizes) return null;
+  const out = []; let i = 0;
+  sizes.forEach((n, k)=>{ const last = k===sizes.length-1; const part = last ? sorted.slice(i) : sorted.slice(i, i+n); out.push({ no:k+1, size: last ? Math.max(n, part.length) : n, list: part }); i += n; });
+  return out;
+}
 function renumberStudentRounds(studentId){
   const student = data.students.find(s=>s.id===studentId);
   const totalRounds = student ? student.totalSessions : null;
   const sessions = data.sessions
     .filter(s=>s.studentId===studentId)
     .sort((a,b)=> (a.date+a.time).localeCompare(b.date+b.time));
+  // ★ 연장으로 새 과정을 시작한 학생: 과정마다 1회차부터 (8회 + 8회 → 1/8~8/8, 다시 1/8~8/8)
+  const parts = splitPkgs(student, sessions.filter(s=>s.status!=='delayed_moved'));
+  if(parts){ parts.forEach(pt=> pt.list.forEach((s,i)=>{ s.round=i+1; s.totalRounds=pt.size; s.pkg=pt.no; })); return; }
   sessions.forEach((s, idx)=>{
     s.round = idx+1;
     if(totalRounds) s.totalRounds = totalRounds;
   });
+}
+// 연장(새 과정) 정보: 지금 듣는 과정 번호·크기·진행
+function applyNewPkg(student, newSessions){
+  const cb = document.getElementById('addRoundNewPkg');
+  const existing = data.sessions.filter(x=>x.studentId===student.id && x.status!=='delayed_moved').length;
+  if(cb && cb.checked){
+    if(!Array.isArray(student.pkgs) || !student.pkgs.length) student.pkgs = [existing];
+    student.pkgs.push(newSessions.length);
+  } else if(Array.isArray(student.pkgs) && student.pkgs.length){
+    student.pkgs[student.pkgs.length-1] += newSessions.length;   // 지금 과정에 이어 붙이기
+  }
+}
+function studentPkgInfo(student, studentSessions, today){
+  const ss = (studentSessions||[]).filter(x=>x.status!=='delayed_moved').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  const parts = splitPkgs(student, ss); if(!parts) return null;
+  const next = ss.find(x=>x.date>=today) || ss[ss.length-1];
+  const pt = parts.find(p=>p.list.includes(next)) || parts[parts.length-1];
+  return { pkg:pt.no, size:pt.size, done:pt.list.filter(x=>x.status!=='noshow' && x.date<today).length };
 }
 
 // Lazily upgrades an older-format block (single weekday/date/time) to the current
@@ -1842,7 +1873,8 @@ function handleSessionAction(action, id){
             }
             data.sessions.push({
               id: uid(), studentId, teacherId: templateTeacherId, date: candidate, time: templateTime,
-              round: 0, totalRounds: student.totalSessions, status: 'scheduled', paid: false
+              round: 0, totalRounds: student.totalSessions, status: 'scheduled', paid: false,
+              ...(_tpl && _tpl.pkg ? { pkg:_tpl.pkg } : {})
             });
             addedDates.push(candidate);
             lastDate = candidate;
@@ -2220,7 +2252,8 @@ function updateStudentListResults(){
       const studentSessions = sessionsByStudent.get(s.id) || [];
       const done = studentSessions.filter(x=>x.status!=='noshow' && x.date < today).length;
       const recurring = isRecurringStudent(s);
-      const pct = Math.min(100, Math.round((done/s.totalSessions)*100));
+      const pk = studentPkgInfo(s, studentSessions, today);
+      const pct = pk ? Math.min(100, Math.round((pk.done/pk.size)*100)) : Math.min(100, Math.round((done/s.totalSessions)*100));
       const hasDetail = s.detail && Object.values(s.detail).some(v=>v && v.trim());
       const genderTag = s.gender==='male' ? ' (남)' : s.gender==='female' ? ' (여)' : '';
       html += `<tr>
@@ -2229,7 +2262,7 @@ function updateStudentListResults(){
         <td>${subjectLabelsFull(s)}</td>
         <td>${recurring
           ? `<span class="muted">${studentPaymentCycle(s)}회 주기 · ${done}회 진행 · ${s.totalSessions}회차까지 등록</span>`
-          : `<div class="progress-wrap"><div class="progress-bar"><div style="width:${pct}%"></div></div><span class="muted">${done}/${s.totalSessions}</span></div>`}</td>
+          : `<div class="progress-wrap"><div class="progress-bar"><div style="width:${pct}%"></div></div><span class="muted">${pk?`${pk.done}/${pk.size} · ${pk.pkg}번째 과정`:`${done}/${s.totalSessions}`}</span></div>`}</td>
         <td>${studentScheduleSummary(s.id, studentSessions)}</td>
         ${isAdmin ? `<td class="actions-cell">
           <button class="btn small secondary" data-edit-student="${s.id}">수정</button>
@@ -2284,7 +2317,6 @@ const STUDENT_DETAIL_GROUPS = [
       { key: 'lectureNeeds', label: '강의니즈', type: 'textarea' },
       { key: 'specialNotes', label: '특이사항', type: 'textarea' },
       { key: 'paymentInfo', label: '결제 및 입학원서', type: 'textarea' },
-      { key: 'fullSchedule', label: '전체 수업 시간표', type: 'textarea' },
     ]
   },
 ];
@@ -2465,6 +2497,7 @@ function openStudentEditModal(studentId){
         </select>
       </div>
     </div>
+    <label class="newpkg" style="${editIsRecurring ? 'display:none' : ''}"><input type="checkbox" id="addRoundNewPkg"> <b>연장 · 새 과정으로 1회차부터</b> <span class="muted">(예: 8회 듣고 8회 더 → 9/16이 아니라 1/8~8/8로 적혀요)</span></label>
     <div class="row" id="addRoundWeeklyFields" style="align-items:flex-end">
       <div class="field"><label>강사</label><select id="addRoundTeacherW">${teacherOptions(student.teacherId)}</select></div>
       <div class="field"><label>시작일</label><input type="date" id="addRoundStartW" value="${todayStr()}"></div>
@@ -2627,6 +2660,7 @@ function openStudentEditModal(studentId){
       round: 0, totalRounds: student.totalSessions, status: 'scheduled',
       paymentFlag: wantsPaymentFlag && idx===0, paid: false
     }));
+    applyNewPkg(student, newSessions);
     data.sessions.push(...newSessions);
     student.totalSessions = data.sessions.filter(s=>s.studentId===student.id).length;
     renumberStudentRounds(student.id);
@@ -2662,6 +2696,7 @@ function openStudentEditModal(studentId){
       round: 0, totalRounds: student.totalSessions, status: 'scheduled',
       paymentFlag: wantsPaymentFlag && idx===0, paid: false
     }));
+    applyNewPkg(student, newSessions);
     data.sessions.push(...newSessions);
     student.totalSessions = data.sessions.filter(s=>s.studentId===student.id).length;
     renumberStudentRounds(student.id);
@@ -3406,11 +3441,14 @@ function buildHolds(d, today){
   const by = {}; (d.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved') return; (by[s.studentId]=by[s.studentId]||[]).push(s); });
   const holds = [];
   (d.students||[]).forEach(st=>{
-    const list = (by[st.id]||[]).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    const all = (by[st.id]||[]).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    if(!all.length) return;
+    const parts = splitPkgs(st, all), lastPart = parts ? parts[parts.length-1] : null;
+    const list = lastPart ? lastPart.list : all;
     if(!list.length) return;
     const last = list[list.length-1];
     if(last.date < today || tb[last.teacherId]!=='daegu') return;
-    const n = +st.totalSessions || list.length; if(n<3) return;
+    const n = lastPart ? lastPart.size : (+st.totalSessions || list.length); if(n<3) return;
     const rel = list[Math.min(extRelease(n), list.length)-1];
     if(!rel || rel.date <= today) return;        // 연장 확인 회차가 지났으면 풀어요
     holds.push({ t:last.teacherId, dow:weekdayOf(last.date), time:last.time, after:last.date, until:rel.date, round:extRelease(n), student:st.name, n });
@@ -3931,7 +3969,7 @@ function openRetireModal(id){
 // 업무톡 칸(talk-pilot-v1)에만 써요. 스케줄 데이터와 별개 칸이에요.
 async function postBookingCard(student, newSessions, extra){
   try{
-    const slots = newSessions.slice().sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map(s=>({ date:s.date, h:tH(s.time), who:s.teacherId }));
+    const slots = newSessions.slice().sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map(s=>({ date:s.date, h:tH(s.time), who:s.teacherId, r:s.round, tr:s.totalRounds }));
     const teachers = [...new Set(slots.map(s=>s.who))];
     const t0 = data.teachers.find(x=>x.id===teachers[0]);
     const n = new Date(), at = `${todayStr()} ${String(n.getHours()).padStart(2,'0')}:${String(n.getMinutes()).padStart(2,'0')}`;

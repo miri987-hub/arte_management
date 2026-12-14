@@ -307,6 +307,8 @@
   .linkbtn.del{color:#B91C1C;}
   .draftbar{background:#FFF7D6; border:1px solid #EBCB8B; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:13px; display:flex; justify-content:space-between; align-items:center;}
   .prefill{background:#FEF3C7; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:13px;}
+  .rn{display:inline-block; font-size:11.5px; font-weight:700; color:#1E40AF; background:#DBEAFE; border-radius:5px; padding:0 5px; margin-left:3px;}
+  input.tin{width:84px; text-align:center; font-weight:700;} input.tin.bad{border-color:#DC2626 !important; background:#FEF2F2;}
 </style>
 </head>
 <body>
@@ -437,11 +439,14 @@ function buildHolds(d, today){
   const by = {}; (d.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved') return; (by[s.studentId]=by[s.studentId]||[]).push(s); });
   const holds = [];
   (d.students||[]).forEach(st=>{
-    const list = (by[st.id]||[]).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    const all = (by[st.id]||[]).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+    if(!all.length) return;
+    const parts = splitPkgs(st, all), lastPart = parts ? parts[parts.length-1] : null;
+    const list = lastPart ? lastPart.list : all;
     if(!list.length) return;
     const last = list[list.length-1];
     if(last.date < today || tb[last.teacherId]!=='daegu') return;
-    const n = +st.totalSessions || list.length; if(n<3) return;
+    const n = lastPart ? lastPart.size : (+st.totalSessions || list.length); if(n<3) return;
     const rel = list[Math.min(extRelease(n), list.length)-1];
     if(!rel || rel.date <= today) return;
     holds.push({ t:last.teacherId, dow:weekdayOf(last.date), time:last.time, after:last.date, until:rel.date, student:st.name, n });
@@ -689,6 +694,10 @@ function copyTSV(rows, withHead){
 }
 function slotTableHtml(c){
   const sorted = c.slots.slice().sort((a,b)=>(a.date+hh(a.h)).localeCompare(b.date+hh(b.h)));
+  // 회차 번호: 스케줄에서 온 카드는 저장된 회차, 아니면 순서대로 (1/5, 2/5 …)
+  const RN = {}; sorted.forEach((s,i)=> RN[s.date+'|'+s.h+'|'+s.who] = { r: s.r||i+1, tr: s.tr||sorted.length });
+  const rOf = (m,who)=> m.hours.map(h=>RN[m.date+'|'+h+'|'+who]).filter(Boolean);
+  const rTxt = (a,b)=> !a ? '' : (b && b.r!==a.r ? `${a.r}~${b.r}/${a.tr}` : `${a.r}/${a.tr}`);
   const byT = {}, order = [];
   sorted.forEach(s=>{
     if(!byT[s.who]){ byT[s.who]=[]; order.push(s.who); }
@@ -725,14 +734,16 @@ function slotTableHtml(c){
       if(L.series){
         anySeries=true; const p=parseYMD(L.first.date);
         const exc = L.miss.length ? ` <span class="st-exc">(${L.miss.map(d=>{ const cl=closureOn(d); return md(d)+(cl?' '+esc(cl.name):''); }).join(', ')} 제외)</span>` : '';
-        rows += `<tr><td class="st-d">${p.m}/${p.d} <span class="dow">(${DAYN[weekdayOf(L.first.date)]})</span>부터</td><td class="st-h">매주 ${DAYN[weekdayOf(L.first.date)]} ${timeOf(L.first)} · <b>${L.n}회</b>${exc}<div class="st-last">마지막 ${md(L.last.date)} (${DAYN[weekdayOf(L.last.date)]})</div></td></tr>`;
+        const r1=rOf(L.first,t)[0], r2=rOf(L.last,t).slice(-1)[0];
+        rows += `<tr><td class="st-d">${p.m}/${p.d} <span class="dow">(${DAYN[weekdayOf(L.first.date)]})</span>부터</td><td class="st-h">매주 ${DAYN[weekdayOf(L.first.date)]} ${timeOf(L.first)} · <b>${L.n}회</b> <span class="rn">${rTxt(r1,r2)}회차</span>${exc}<div class="st-last">마지막 ${md(L.last.date)} (${DAYN[weekdayOf(L.last.date)]})</div></td></tr>`;
       } else {
         const p=parseYMD(L.m.date);
-        rows += `<tr><td class="st-d">${p.m}/${p.d} <span class="dow">(${DAYN[weekdayOf(L.m.date)]})</span></td><td class="st-h">${timeOf(L.m)}</td></tr>`;
+        const rr=rOf(L.m,t);
+        rows += `<tr><td class="st-d">${p.m}/${p.d} <span class="dow">(${DAYN[weekdayOf(L.m.date)]})</span></td><td class="st-h">${timeOf(L.m)} <span class="rn">${rTxt(rr[0],rr[rr.length-1])}</span></td></tr>`;
       }
     });
   });
-  const all = anySeries ? `<details class="st-all"><summary>날짜 전체 보기 (${c.slots.length}회)</summary>${sorted.map((s,i)=>`<div>${i+1}회차 · ${fmtSD(s.date)} ${hourKo(s.h)}${multi?' · '+PEOPLE[s.who]:''}</div>`).join('')}</details>` : '';
+  const all = anySeries ? `<details class="st-all"><summary>날짜 전체 보기 (${c.slots.length}회)</summary>${sorted.map((s,i)=>`<div>${(RN[s.date+'|'+s.h+'|'+s.who]||{}).r||i+1}/${(RN[s.date+'|'+s.h+'|'+s.who]||{}).tr||sorted.length}회차 · ${fmtSD(s.date)} ${hourKo(s.h)}${multi?' · '+PEOPLE[s.who]:''}</div>`).join('')}</details>` : '';
   return `<table class="st"><colgroup><col style="width:112px"><col></colgroup>${rows}</table>${all}`;
 }
 function courseLabel(c){
@@ -831,9 +842,20 @@ function bindCards(){
 }
 
 // ---------- 예약 → 스케줄 등록 (연동의 핵심) ----------
+
+// 연장 과정 나누기: student.pkgs = [8, 8] 이면 날짜순으로 앞 8개가 1번째 과정, 다음 8개가 2번째 과정
+function splitPkgs(student, sorted){
+  const sizes = (student && Array.isArray(student.pkgs) && student.pkgs.length>1) ? student.pkgs : null;
+  if(!sizes) return null;
+  const out = []; let i = 0;
+  sizes.forEach((n, k)=>{ const last = k===sizes.length-1; const part = last ? sorted.slice(i) : sorted.slice(i, i+n); out.push({ no:k+1, size: last ? Math.max(n, part.length) : n, list: part }); i += n; });
+  return out;
+}
 function renumberRounds(d, studentId){
   const st = d.students.find(x=>x.id===studentId);
   const list = d.sessions.filter(x=>x.studentId===studentId).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
+  const parts = splitPkgs(st, list.filter(x=>x.status!=='delayed_moved'));
+  if(parts){ parts.forEach(pt=> pt.list.forEach((x,i)=>{ x.round=i+1; x.totalRounds=pt.size; x.pkg=pt.no; })); return; }
   list.forEach((x,i)=>{ x.round=i+1; if(st) x.totalRounds=st.totalSessions; });
 }
 // 시범판 스케줄 칸을 최신으로 읽고 → 바꾸고 → 저장 (다른 사람이 먼저 저장했으면 다시 읽어서 한 번 더)
@@ -878,18 +900,30 @@ async function registerToSchedule(c){
 }
 
 let PREFILL = null;
+// 이 지점 학생 이름 목록 (결제 쓸 때 고르기)
+function stuOptions(){
+  const d = schedData||{}; const tb={}; (d.teachers||[]).forEach(t=>tb[t.id]=t.branch||'daegu');
+  const today=TODAY, by={}; (d.sessions||[]).forEach(x=>{ if(x.date>=addDays(today,-120)) by[x.studentId]=x.teacherId; });
+  return (d.students||[]).filter(s=> by[s.id] && tb[by[s.id]]===curBranch()).map(s=>`<option value="${esc(s.name)}">${esc(PEOPLE[by[s.id]]||'')}</option>`).join('');
+}
+function studentIdByName(name){
+  const d = schedData||{}; const list=(d.students||[]).filter(s=>s.name===String(name||'').trim());
+  return list.length===1 ? list[0].id : null;
+}
 // 결제 카드를 올리면 스케줄 매니저의 '결제 필요' 수업을 결제완료로
 async function markPaidInSched(card){
   const ok = await mutateSched(d=>{
     let s = card.sessId && d.sessions.find(x=>x.id===card.sessId);
     if(!s){
-      const ids = new Set(d.students.filter(x=>x.name===card.student).map(x=>x.id));
+      const nm = String(card.student||'').trim().replace(/님$/,'');
+      const ids = new Set(card.studentId ? [card.studentId] : d.students.filter(x=>x.name===nm).map(x=>x.id));
       s = d.sessions.filter(x=> ids.has(x.studentId) && x.paymentFlag && !x.paid && x.status!=='delayed_moved').sort((a,b)=>a.date.localeCompare(b.date))[0];
     }
     if(!s || s.paid) return false;
     s.paid = true; card.paidSess = s.id; return true;
   });
   if(ok){ toast(`스케줄 매니저에서 ${card.student} 결제완료로 처리했어요.`); render(); }
+  else toast(`스케줄 매니저에서 '${card.student}' 학생의 결제 필요 수업을 찾지 못했어요. 이름이 스케줄과 같은지 확인해주세요.`);
 }
 function openFromLink(){
   const q = new URLSearchParams(location.search), nw = q.get('new');
@@ -899,9 +933,10 @@ function openFromLink(){
     const sid = q.get('sess'); const d = schedData || {};
     const s = sid && (d.sessions||[]).find(x=>x.id===sid);
     const stu = s && (d.students||[]).find(x=>x.id===s.studentId);
-    PREFILL = s ? { sessId:s.id, student: stu?stu.name:'', teachers:[s.teacherId].filter(t=>TEACHERS[t]), kind:(s.round||1)<=1?'신규':'기존',
+    PREFILL = s ? { sessId:s.id, student: stu?stu.name:'', teachers:[s.teacherId].filter(t=>ALL_TEACHERS[t] && ALL_TEACHERS[t].branch===(ALL_TEACHERS[s.teacherId]||{}).branch), kind:(s.round||1)<=1?'신규':'기존',
       course: stu ? `${(stu.subjects||[]).map(id=>SUBJECT_BY_ID[id]?SUBJECT_BY_ID[id].label:'').filter(Boolean).join('·')} ${stu.totalSessions||''}회`.trim() : '' } : null;
-    if(s && TEACHERS[s.teacherId]===undefined && isAdmin()){ const t=ALL_TEACHERS[s.teacherId]; if(t) adminBranch=t.branch; render(); PREFILL.teachers=[s.teacherId]; }
+    if(s && isAdmin()){ const t=ALL_TEACHERS[s.teacherId]; if(t && t.branch!==curBranch()){ adminBranch=t.branch; render(); } if(PREFILL) PREFILL.teachers=[s.teacherId]; }
+    if(PREFILL && stu) PREFILL.studentId = stu.id;
     openComposer(null, 'pay');
   }
   history.replaceState(null, '', location.pathname + (LINK_T ? '?teacher='+encodeURIComponent(LINK_T) : ''));
@@ -997,6 +1032,21 @@ const DETAIL_GROUPS = [
   { name:'공통', fields:[['lectureNeeds','강의니즈','textarea',''],['specialNotes','특이사항','textarea',''],['paymentInfo','결제 및 입학원서','textarea','']] },
 ];
 const HOURS = [9,9.5,10,10.5,11,11.5,12,12.5,13,13.5,14,14.5,15,15.5,16,16.5,17,17.5,18,18.5,19,19.5,20,20.5,21];
+// 시간 직접 쓰기: 17 / 1730 / 17:30 / 5시 / 5시반 / 오후5시30분 → 17.5 같은 숫자로. 1~8시는 오후로 봐요.
+function parseT(v){
+  let t = String(v||'').replace(/\s/g,''); if(!t) return null;
+  const pm = /오후/.test(t), am = /오전/.test(t); t = t.replace(/오[전후]/g,'');
+  let H, M = 0, m;
+  if((m = t.match(/^(\d{1,2})[:시.](\d{1,2})?분?$/))){ H=+m[1]; M=m[2]?+m[2]:0; }
+  else if((m = t.match(/^(\d{1,2})시반$/))){ H=+m[1]; M=30; }
+  else if((m = t.match(/^(\d{3,4})$/))){ H=Math.floor(+m[1]/100); M=+m[1]%100; }
+  else if((m = t.match(/^(\d{1,2})$/))){ H=+m[1]; }
+  else return null;
+  if(pm && H<12) H+=12; else if(!am && H>=1 && H<=8) H+=12;
+  if(H<7 || H>22 || (M!==0 && M!==30)) return null;
+  return H + (M===30 ? .5 : 0);
+}
+const tIn = (attrs, h)=> `<input class="tin" inputmode="numeric" placeholder="17:30" ${attrs} value="${h!=null?hh(h):''}">`;
 
 const skipWhy = e=> /^학원 휴원일 \((.*)\)$/.test(e) ? e.replace(/^학원 휴원일 \((.*)\)$/,'$1 휴원') : /^쉬는시간\/불가시간 \((.*)\)$/.test(e) ? (e.replace(/^쉬는시간\/불가시간 \((.*)\)$/,'$1')||'쉬는시간') : e.startsWith('같은 시간') ? '다른 수업' : e.includes('근무시간') ? '근무 없음' : '다른 회차';
 // 예약 가능 여부: 근무시간 안 + 다른 수업 없음 + 쉬는시간 아님
@@ -1080,7 +1130,7 @@ function openComposer(edit, source){
       modeHtml = `<div class="three">
           <div class="field"><label>담당 강사</label><select id="wT">${tOpts(st.teacher)}</select></div>
           <div class="field"><label>시작일</label><input type="date" id="wS" value="${st.start}"></div>
-          <div class="field"><label>시간</label><select id="wH">${hOpts(st.hour)}</select></div></div>
+          <div class="field"><label>시간 <span class="muted" style="font-weight:400">직접 입력 · 17, 1730, 5시반</span></label>${tIn('id="wH"', st.hour)}</div></div>
         ${freeChips(st.teacher, st.start, 'wpick')}
         <div class="hint">시작일의 요일로 매주 반복돼요.</div>`;
     } else if(st.mode==='segments'){
@@ -1088,7 +1138,7 @@ function openComposer(edit, source){
         ${st.segs.map((sg,i)=>`<div class="segrow">
           <select data-sg="${i}" data-k="t">${tOpts(sg.t)}</select>
           <input type="date" data-sg="${i}" data-k="start" value="${sg.start}">
-          <select data-sg="${i}" data-k="hour">${hOpts(sg.hour)}</select>
+          ${tIn(`data-sg="${i}" data-k="hour"`, sg.hour)}
           <input type="number" min="1" data-sg="${i}" data-k="count" value="${sg.count}" title="회차 수">
           <button type="button" class="x" data-sgdel="${i}">✕</button></div>`).join('')}
         <button type="button" class="btn secondary tiny" id="sgAdd">+ 구간 추가</button>
@@ -1099,7 +1149,7 @@ function openComposer(edit, source){
           <span class="rn">${i+1}회차</span>
           <select data-mi="${i}" data-k="t">${tOpts(m.t)}</select>
           <input type="date" data-mi="${i}" data-k="date" value="${m.date}">
-          <select data-mi="${i}" data-k="hour">${hOpts(m.hour)}</select></div>`).join('')}`;
+          ${tIn(`data-mi="${i}" data-k="hour"`, m.hour)}</div>`).join('')}`;
     }
     const d = st.detail || {};
     return `
@@ -1139,9 +1189,10 @@ function openComposer(edit, source){
     if(rv('fDep')) st.dep = rv('fDep');
     if(rv('fRc')) st.rc = rv('fRc');
     if(rv('bGender')) st.gender = rv('bGender');
-    if(g('wT')){ st.teacher=g('wT').value; st.start=g('wS').value||st.start; st.hour=+g('wH').value; }
-    sh.querySelectorAll('[data-sg]').forEach(el=>{ const sg=st.segs[+el.dataset.sg]; const k=el.dataset.k; sg[k] = (k==='hour'||k==='count') ? +el.value : el.value; });
-    sh.querySelectorAll('[data-mi]').forEach(el=>{ const m=st.manual[+el.dataset.mi]; const k=el.dataset.k; m[k] = k==='hour' ? +el.value : el.value; });
+    const tv = (el, old)=>{ const v=parseT(el.value); if(v==null && el.value.trim()) { el.classList.add('bad'); toast('시간은 17, 1730, 17:30, 5시반처럼 30분 단위로 써주세요.'); return old; } el.classList.remove('bad'); return v==null?old:v; };
+    if(g('wT')){ st.teacher=g('wT').value; st.start=g('wS').value||st.start; st.hour=tv(g('wH'), st.hour); }
+    sh.querySelectorAll('[data-sg]').forEach(el=>{ const sg=st.segs[+el.dataset.sg]; const k=el.dataset.k; sg[k] = k==='hour' ? tv(el, sg.hour) : k==='count' ? +el.value : el.value; });
+    sh.querySelectorAll('[data-mi]').forEach(el=>{ const m=st.manual[+el.dataset.mi]; const k=el.dataset.k; m[k] = k==='hour' ? tv(el, m.hour) : el.value; });
     st.detail = st.detail || {};
     sh.querySelectorAll('[data-d]').forEach(el=> st.detail[el.dataset.d] = el.value);
   }
@@ -1156,7 +1207,7 @@ function openComposer(edit, source){
   function payForm(){
     return `
       ${pf?`<div class="prefill">⭐ 스케줄 매니저 '결제 필요'에서 넘어왔어요 · 올리면 그 수업이 자동으로 결제완료돼요</div>`:''}
-      <div class="two"><div class="field"><label>학생</label><input id="fStudent" value="${esc(c?c.student:(pf?pf.student:''))}"></div>
+      <div class="two"><div class="field"><label>학생</label><input id="fStudent" list="stuList" autocomplete="off" placeholder="이름 일부를 치면 목록이 나와요" value="${esc(c?c.student:(pf?pf.student:''))}"><datalist id="stuList">${stuOptions()}</datalist></div>
         <div class="field"><label>결제일</label><input id="fDate" value="${esc(c?c.date:`${new Date().getMonth()+1}.${new Date().getDate()}`)}"></div></div>
       <div class="field"><label>구분</label>${radio('fKind',['신규','기존'], c?c.kind:(pf?pf.kind:'신규'))}</div>
       <div class="two"><div class="field"><label>금액 (만원 단위)</label><div class="amtbox"><input id="fAmtM" inputmode="decimal" value="${c&&payNum(c)?payNum(c)/10000:''}" placeholder="33"><span>0,000원</span></div><div class="muted amtprev" id="amtPrev"></div></div>
@@ -1209,7 +1260,7 @@ function openComposer(edit, source){
     const wH=document.getElementById('wH'); if(wH) wH.onchange=pv;
     sh.querySelectorAll('.bSub').forEach(el=> el.onchange=redraw);
     sh.querySelectorAll('[data-sg],[data-mi]').forEach(el=> el.onchange=pv);
-    sh.querySelectorAll('.wpick').forEach(b=> b.onclick=()=>{ document.getElementById('wH').value=b.dataset.h; pv(); });
+    sh.querySelectorAll('.wpick').forEach(b=> b.onclick=()=>{ document.getElementById('wH').value=hh(+b.dataset.h); pv(); });
     const sa=document.getElementById('sgAdd'); if(sa) sa.onclick=()=>{ grab(); st.segs.push({t:defT,start:TODAY,hour:11,count:1}); redraw(); };
     sh.querySelectorAll('[data-sgdel]').forEach(b=> b.onclick=()=>{ grab(); st.segs.splice(+b.dataset.sgdel,1); redraw(); });
     const mk=document.getElementById('mkRows'); if(mk) mk.onclick=()=>{ grab(); st.manual=[]; for(let i=0;i<st.total;i++) st.manual.push({t:defT,date:addDays(TODAY,i*7),hour:11}); redraw(); };
@@ -1243,6 +1294,7 @@ function openComposer(edit, source){
       Object.assign(base,{ tag:rv('fTag'), text:val('fText') });
     }
     if(type==='pay' && PREFILL && PREFILL.sessId){ base.sessId = PREFILL.sessId; }
+    if(type==='pay'){ const sid = studentIdByName(base.student); if(sid) base.studentId = sid; }
     if(type==='pay') PREFILL = null;
     cards.push(base); addEvent(viewer,'post',base); bd.classList.remove('show'); notifyCard(base,'new');
     if(type==='pay' && base.amountType!=='예약금') markPaidInSched(base);
