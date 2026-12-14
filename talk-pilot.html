@@ -321,6 +321,7 @@
   .chg-t{border-collapse:collapse; margin-top:6px; font-size:14px;} .chg-t td{padding:4px 6px 4px 0; vertical-align:baseline;}
   .chg-t .fromc{color:#6B7280; text-decoration:line-through;} .chg-t .arr{color:#9CA3AF;} .chg-t .cx{color:#B91C1C;}
   .chg-act{margin-top:8px;} .chg-err{color:#B91C1C; font-size:12.5px; margin-bottom:6px;}
+  .backfeed{width:100%; margin-bottom:12px; padding:11px;}
 </style>
 </head>
 <body>
@@ -426,7 +427,7 @@ function applySched(){
     return x;
   });
   const sname = {}; (d.students||[]).forEach(st=> sname[st.id]=st.name);
-  sessions = (d.sessions||[]).filter(x=>x.status!=='delayed_moved').map(x=>({ teacherId:x.teacherId, student:sname[x.studentId]||'', studentId:x.studentId, date:x.date, time:x.time, subj:'' }));
+  sessions = (d.sessions||[]).filter(x=>x.status!=='delayed_moved').map(x=>({ teacherId:x.teacherId, student:sname[x.studentId]||'', studentId:x.studentId, date:x.date, time:x.time, subj:'', r:x.round, tr:x.totalRounds }));
 }
 const HORIZON_WEEKS = 26, FIXED_MIN_WEEKS = 10, FIXED_TAIL_WEEKS = 6, ONEOFF_DAYS = 56;
 const closureOn = (date, t)=> (t && workRules.some(r=>r.teacherId===t && r.mode==='day' && r.date===date)) ? null : (closures.find(c=> date>=c.startDate && date<=c.endDate && !(t && (c.teachers||[]).includes(t))) || null);
@@ -1068,7 +1069,7 @@ function renderSchedPanel(){
     cells.forEach(date=>{
       if(!date){ cal+=`<div class="cal-cell e"></div>`; return; }
       const r = workRangeOn(spTeacher, date), items=[];
-      sessions.filter(s=>s.teacherId===spTeacher && s.date===date).forEach(s=> items.push({t:s.time, k: newSessionKeys.has(spTeacher+'|'+date+'|'+tH(s.time))?'new':'', x:`${s.time.endsWith(':30')?s.time:s.time.slice(0,2)+'시'} ${s.student}`}));
+      sessions.filter(s=>s.teacherId===spTeacher && s.date===date).forEach(s=> items.push({t:s.time, k: newSessionKeys.has(spTeacher+'|'+date+'|'+tH(s.time))?'new':'', x:`${s.time.endsWith(':30')?s.time:s.time.slice(0,2)+'시'} ${s.student}${s.r?' '+s.r+'/'+(s.tr||'?'):''}`}));
       const cd = closureOn(date, spTeacher);
       if(r && !cd) for(const h of r.hours){
         const t=hh(h); if(items.find(i=>i.t===t)) continue;
@@ -1093,6 +1094,7 @@ function renderSchedPanel(){
   }
 
   col.innerHTML = `
+    <button class="btn secondary only-narrow backfeed" id="backFeed">← 💬 업무톡으로 돌아가기</button>
     <div class="sp-title"><div><h2>📅 스케줄 매니저 연동</h2><span class="muted">업무톡에서 올린 예약이 여기로 바로 들어와요 · 같은 데이터예요</span></div><div style="display:flex; gap:6px; flex-wrap:wrap"><button class="btn" id="spRegister">+ 신규 학생 등록</button><a class="btn secondary" style="text-decoration:none" href="schedule-pilot.html">↗ 스케줄 매니저 전체 화면</a></div></div>
     <div class="syncnote">스케줄 매니저에서 학생을 등록하면 → 업무톡에 예약 카드가 자동으로 올라가고 강사에게 알림이 가요.<br>업무톡에서 예약을 올리면 → 스케줄 매니저에 바로 등록돼요. 둘 다 같은 데이터를 써요.</div>
     ${tchips}
@@ -1753,6 +1755,7 @@ async function focusCard(reload){
   mobileView='feed'; render();
   setTimeout(()=>{ const el=document.getElementById('card-'+c.id); if(el){ el.scrollIntoView({behavior:'smooth', block:'center'}); el.classList.add('flash'); setTimeout(()=>el.classList.remove('flash'),2500); } },80);
 }
+document.addEventListener('click', e=>{ if(e.target.closest && e.target.closest('#backFeed')){ mobileView='feed'; render(); window.scrollTo(0,0); } });
 window.addEventListener('hashchange', ()=>{ if(authed) focusCard(true); });
 document.addEventListener('visibilitychange', ()=>{ if(authed && document.visibilityState==='visible' && location.hash.startsWith('#card-')) focusCard(true); });
 

@@ -234,6 +234,7 @@
   .talkreg .btn{display:inline-block; text-decoration:none;}
   .newpkg{display:block; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:8px 10px; margin:6px 0 10px; font-size:13px; cursor:pointer;}
   .tt-cell.empty-slot.hold{background:#FEF3C7 !important; color:#92400E !important; border-style:dashed !important;}
+  .kakao-prev{background:#FEF9C3; border:1px solid #FDE68A; border-radius:8px; padding:8px 10px; margin:10px 0 0; font:13px/1.6 inherit; white-space:pre-wrap;}
   .pilot-ribbon{position:sticky; top:0; z-index:9999; background:repeating-linear-gradient(135deg,#16A34A 0 22px,#15803D 22px 44px); color:#fff; text-align:center; font-weight:800; font-size:14px; letter-spacing:.5px; padding:8px 10px; box-shadow:0 2px 6px rgba(0,0,0,.15);}
   .pilot-ribbon small{font-weight:600; opacity:.9; margin-left:6px;}
   @media (max-width:600px){ .pilot-ribbon small{display:block; margin:2px 0 0; font-size:12px;} }
@@ -3834,6 +3835,20 @@ function refreshMix(){
   PL.result = PL.result.filter(r=>!r.mix);
   if(mix) PL.result.unshift({ mix:true, title:'내 선택 + 나머지 자동으로 채운 안', sub: mix.length<PL.count?`빈 시간이 부족해 ${mix.length}회까지만 잡혀요 (희망 ${PL.count}회)`:'내가 고른 회차는 그대로 두고 나머지를 채웠어요', plan:mix });
 }
+// 선택한 일정 → 카톡용 글: "1회 : 12월 14일 오후 2시" / 같은 날 이어서 100분은 "3,4회 : 1월 13일 오전 11시+12시"
+function planKakaoText(){
+  const ses = []; PL.picked.slice().sort((a,b)=>(a.date+hh2(a.hours[0])).localeCompare(b.date+hh2(b.hours[0]))).forEach(p=> p.hours.forEach(h=> ses.push({ date:p.date, h, who:p.who })));
+  ses.sort((a,b)=>(a.date+hh2(a.h)).localeCompare(b.date+hh2(b.h)));
+  const lines = []; let i = 0;
+  const md = d=>{ const p=parseYMD(d); return `${p.m}월 ${p.d}일`; };
+  const shortH = h=>{ const f=Math.floor(h), n=f<=12?f:f-12; return `${n}시${h%1?' 30분':''}`; };
+  while(i < ses.length){
+    const a = ses[i], b = ses[i+1];
+    if(b && b.date===a.date && b.who===a.who && b.h-a.h===1){ lines.push(`${i+1},${i+2}회 : ${md(a.date)} ${hourKo(a.h)}+${shortH(b.h)}`); i+=2; }
+    else { lines.push(`${i+1}회 : ${md(a.date)} ${hourKo(a.h)}`); i+=1; }
+  }
+  return lines.join('\n');
+}
 function renderPlanner(root){
   const { len, note } = planLen();
   const bT = activeTeachers().filter(t=>t.branch===PL.branch);
@@ -3865,7 +3880,8 @@ function renderPlanner(root){
     <div class="panel"><h3>선택한 일정 <span class="muted">${PL.picked.length}개 / 희망 ${PL.count}회</span></h3>
       ${PL.picked.length?PL.picked.slice().sort((a,b)=>(a.date+hh2(a.hours[0])).localeCompare(b.date+hh2(b.hours[0]))).map((s,j)=>`<div class="plan-l"><span class="n">${j+1}회</span><span class="d">${fmtMD(s.date)} (${DAYN[weekdayOf(s.date)]})</span><span>${hoursKo(s.hours)}</span><span class="w">${escapeHtml(teacherName(s.who))}</span><button class="xbtn" data-unpick="${s.date}|${s.who}|${s.hours[0]}">✕</button></div>`).join('')
         :'<div class="muted">추천안에서 회차 앞 체크박스를 누르거나 [이 안 전부 쓰기]를 누르세요.</div>'}
-      <div class="row" style="margin-top:10px"><button class="btn" id="pReg" ${PL.picked.length?'':'disabled'}>학생 등록하기</button></div>
+      <div class="row" style="margin-top:10px; gap:8px"><button class="btn" id="pReg" ${PL.picked.length?'':'disabled'}>학생 등록하기</button><button class="btn secondary" id="pCopy" ${PL.picked.length?'':'disabled'}>📋 카톡용 복사</button></div>
+      ${PL.picked.length?`<pre class="kakao-prev">${escapeHtml(planKakaoText())}</pre>`:''}
     </div>
     ${PL.showAll?`<div class="panel"><h3>면접일 전까지 고른 선생님들 빈 시간 <span class="muted">· ${len}분 기준 · 눌러서 고르기</span></h3>
       ${planDates().map(d=>{ const rows=bT.filter(t=>PL.tids.includes(t.id)).map(t=>{ const hs=openStarts(t.id,d,len); return hs.length?`<div class="av-row"><span class="av-t">${escapeHtml(t.name)}</span><span>${hs.map(h=>`<button class="hb ${PL.picked.some(p=>p.date===d&&p.who===t.id&&p.hours[0]===h)?'on':''}" data-pick="${d}|${t.id}|${h}">${h}시</button>`).join('')}</span></div>`:''; }).join('');
@@ -3881,11 +3897,15 @@ function renderPlanner(root){
   g('pRun').onclick=()=>{
     sync(); const { len }=planLen(); const cap=bT.filter(t=>PL.tids.includes(t.id));
     if(!cap.length) return toast('맡길 선생님을 먼저 골라주세요.');
-    let res = cap.map(t=>({t,plan:soloPlan(t.id,len)})).filter(x=>x.plan).map(x=>({ title:`${x.t.name} 선생님`, sub:'한 선생님이 전부', plan:x.plan }));
+    // 선생님 한 분씩: 하루 1회로 모자라면 같은 날 바로 이어서 2회(100분)까지 써서 채워봐요
+    const solo = cap.map(t=>({ t, plan: bestEffortPlan([t.id], len) })).filter(x=>x.plan);
+    const pairN = pl=> pl.filter(p=>p.sameDay).length;
+    const full = solo.filter(x=>x.plan.length>=PL.count).sort((a,b)=> pairN(a.plan)-pairN(b.plan));
+    let res = full.map(x=>({ title:`${x.t.name} 선생님`, sub: pairN(x.plan) ? `한 선생님이 전부 · 같은 날 이어서 100분 ${pairN(x.plan)/2}번 포함` : '한 선생님이 전부', plan:x.plan }));
     if(!res.length){
       const be=bestEffortPlan(cap.map(t=>t.id),len);
       if(be) res.push({ title:[...new Set(be.map(p=>p.who))].map(teacherName).join(' → ')+' 선생님', sub: be.length<PL.count?`빈 시간이 부족해 ${be.length}회까지만 잡혀요 (희망 ${PL.count}회)`:'최대한 많이 · 가능하면 한 분씩 이어서', plan:be });
-      cap.forEach(t=>{ const days=teacherDays(t.id,len); if(days.length) res.push({ title:`${t.name} 선생님 (혼자 ${days.length}회까지)`, sub:'체크해서 섞어 쓸 수 있어요', plan:chooseHours(t.id,spread(days,Math.min(days.length,PL.count)),len) }); });
+      solo.forEach(x=> res.push({ title:`${x.t.name} 선생님 (혼자 ${x.plan.length}회까지)`, sub: pairN(x.plan) ? '같은 날 이어서 100분 포함 · 체크해서 섞어 쓸 수 있어요' : '체크해서 섞어 쓸 수 있어요', plan:x.plan }));
     }
     PL.result = res.length?res:[{title:'빈 시간이 없어요',sub:'',plan:null}]; refreshMix(); render();
   };
@@ -3896,6 +3916,7 @@ function renderPlanner(root){
   root.querySelectorAll('[data-pick]').forEach(b=> b.onclick=()=>{ const [d,t,h]=b.dataset.pick.split('|'); const { len }=planLen(); const i=PL.picked.findIndex(p=>p.date===d&&p.who===t&&p.hours[0]===+h); if(i>=0) PL.picked.splice(i,1); else addPick({date:d,who:t,hours:len===100?[+h,+h+1]:[+h]}); refreshMix(); render(); });
   root.querySelectorAll('[data-unpick]').forEach(b=> b.onclick=()=>{ const [d,t,h]=b.dataset.unpick.split('|'); PL.picked=PL.picked.filter(p=>!(p.date===d&&p.who===t&&p.hours[0]===+h)); refreshMix(); render(); });
   g('pReg').onclick=()=> openPlanRegister();
+  g('pCopy').onclick=async ()=>{ const t=planKakaoText(); try{ await navigator.clipboard.writeText(t); toast('복사했어요. 카톡에 붙여넣으세요.'); }catch(e){ prompt('아래 내용을 복사하세요', t); } };
 }
 
 // 면접 일정 → 신규 학생 등록 창 (기존 등록과 같은 항목)
