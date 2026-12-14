@@ -159,6 +159,10 @@
   .tt.fixed{background:#E3F0E7; color:var(--green);}
   .tt.open{background:#F1F7F2; color:var(--green); border:1px dashed #A9CDB4;}
   .tt.new{background:#FFE9C7; color:#7A4A12; font-weight:800;}
+  .tt.chg{background:#EDE3FA; color:#5B2C91; font-weight:800;}
+  .after-box{margin-top:8px; background:#FFFBEA; border:1px solid #F1E2A6; border-radius:8px; padding:7px 10px; font-size:13px; line-height:1.65;}
+  .after-box .ah{font-weight:800; display:flex; align-items:center; justify-content:space-between; gap:6px;}
+  .after-box .ah button{font-size:11.5px; padding:2px 8px;}
   .tt-off{font-size:9.5px; color:#B0ACA3;}
   .legend{display:flex; gap:8px; flex-wrap:wrap; font-size:11px; color:var(--ink-soft); margin-bottom:8px; align-items:center;}
   .monthnav{display:flex; gap:4px;}
@@ -427,7 +431,9 @@ function applySched(){
     return x;
   });
   const sname = {}; (d.students||[]).forEach(st=> sname[st.id]=st.name);
-  sessions = (d.sessions||[]).filter(x=>x.status!=='delayed_moved').map(x=>({ teacherId:x.teacherId, student:sname[x.studentId]||'', studentId:x.studentId, date:x.date, time:x.time, subj:'', r:x.round, tr:x.totalRounds }));
+  const live = (d.sessions||[]).filter(x=>x.status!=='delayed_moved');
+  const first = {}; live.forEach(x=>{ const f=first[x.studentId]; if(!f || (x.date+x.time) < (f.date+f.time)) first[x.studentId]=x; });
+  sessions = live.map(x=>({ id:x.id, teacherId:x.teacherId, student:sname[x.studentId]||'', studentId:x.studentId, date:x.date, time:x.time, subj:'', r:x.round, tr:x.totalRounds, first: first[x.studentId]===x && x.round===1 }));
 }
 const HORIZON_WEEKS = 26, FIXED_MIN_WEEKS = 10, FIXED_TAIL_WEEKS = 6, ONEOFF_DAYS = 56;
 const closureOn = (date, t)=> (t && workRules.some(r=>r.teacherId===t && r.mode==='day' && r.date===date)) ? null : (closures.find(c=> date>=c.startDate && date<=c.endDate && !(t && (c.teachers||[]).includes(t))) || null);
@@ -539,7 +545,7 @@ let viewer = LINK_T || 'admin';
 let scope = LINK_T ? 'mine' : 'all', section = 'all', query = '';
 let openCm = {}, openHist = {};
 let spTeacher = null, spTab = 'avail', spMonth = TODAY.slice(0,7);
-let flashTeacher = null, newSessionKeys = new Set();
+let flashTeacher = null, newSessionKeys = new Set(), chgSessionKeys = new Set();
 let mobileView = 'feed';
 // 강사 활동 알림 (운영팀 종)
 let events = [];
@@ -852,7 +858,9 @@ function chgCardHtml(c){
   const note = c.text ? `<div class="text" style="margin-top:6px">${esc(c.text)}</div>` : '';
   const acts = st==='pending' && isAdmin() ? `<div class="chg-act">${c.chg.err?`<div class="chg-err">${esc(c.chg.err)}</div>`:''}<button class="btn" data-approve="${c.id}">승인하고 스케줄에 반영</button> <button class="btn secondary" data-reject="${c.id}">반려</button></div>`
     : st==='pending' ? `<div class="muted" style="font-size:12px; margin-top:4px">운영팀이 승인하면 스케줄에 반영돼요.</div>` : '';
-  return `<div class="chgv">${badge}<table class="chg-t">${rows}</table>${note}${acts}</div>`;
+  const after = st==='applied' && c.chg.after ? `<div class="after-box"><div class="ah"><span>[이후 일정]</span><button class="btn secondary tiny" data-copyafter="${c.id}">📋 카톡용 복사</button></div>${c.chg.after.length? c.chg.after.map(x=>esc(afterLine(x))).join('<br>') : '<span class="muted">남은 수업이 없어요</span>'}</div>`
+    : st==='pending' ? `<div class="muted" style="font-size:12px; margin-top:4px">승인되면 [이후 일정]이 자동으로 적혀요.</div>` : '';
+  return `<div class="chgv">${badge}<table class="chg-t">${rows}</table>${note}${after}${acts}</div>`;
 }
 function bindCards(){
   document.querySelectorAll('[data-stu]').forEach(el=> el.onclick=()=>{ query=el.dataset.stu; section='all'; scope=isAdmin()?'all':'all'; render(); window.scrollTo(0,0); });
@@ -873,6 +881,11 @@ function bindCards(){
     const c=cards.find(x=>x.id===b.dataset.approve); if(!c||!c.chg) return;
     if(!confirm(`${c.student} 일정변경을 승인하고 스케줄 매니저에 반영할까요?\n\n${c.chg.items.map(chgLine).join('\n')}`)) return;
     applyChg(c);
+  });
+  document.querySelectorAll('[data-copyafter]').forEach(b=> b.onclick=()=>{
+    const c=cards.find(x=>x.id===b.dataset.copyafter); if(!c||!c.chg) return;
+    const txt = afterText(c);
+    (navigator.clipboard ? navigator.clipboard.writeText(txt) : Promise.reject()).then(()=>toast('[이후 일정]을 복사했어요. 카톡에 붙여넣기 하세요.'), ()=>{ window.prompt('복사해서 쓰세요', txt); });
   });
   document.querySelectorAll('[data-reject]').forEach(b=> b.onclick=()=>{
     const c=cards.find(x=>x.id===b.dataset.reject); if(!c||!c.chg) return;
@@ -950,6 +963,10 @@ async function registerToSchedule(c){
 
 let PREFILL = null;
 const chgLine = it=> `${it.from.r||'?'}/${it.from.tr||'?'}회차 ${fmtSD(it.from.date)} ${hourKo(it.from.h)}${it.from.t?'('+(PEOPLE[it.from.t]||'')+')':''} → ` + (it.act==='move' ? `${fmtSD(it.to.date)} ${hourKo(it.to.h)}${it.to.t!==it.from.t?' ('+(PEOPLE[it.to.t]||'')+' 선생님)':''}` : it.act==='delay' ? `딜레이 (맨 뒤로${it.result?': '+fmtSD(it.result.date)+' '+hourKo(it.result.h):''})` : '취소');
+// 카톡에 쓰던 [이후 일정] 형식: 12월 18일 금 오후 2시 (6회차)
+function korTime(t){ const [H,M]=t.split(':').map(Number); const ap=H<12?'오전':'오후', h=H<=12?H:H-12; return `${ap} ${h}시${M?M+'분':''}`; }
+function afterLine(x){ const [,m,dd]=x.date.split('-').map(Number); return `${m}월 ${dd}일 ${DAYN[weekdayOf(x.date)]} ${korTime(x.time)}${x.r?` (${x.r}회차)`:''}`; }
+function afterText(c){ return '[이후 일정]\n' + (c.chg.after||[]).map(afterLine).join('\n'); }
 async function applyChg(card){
   let why = '';
   card.chg.status = 'applying'; render();
@@ -982,9 +999,17 @@ async function applyChg(card){
       }
     }
     renumberRounds(d, stuId);
+    card.chg.after = d.sessions.filter(x=>x.studentId===stuId && x.status!=='delayed_moved' && x.status!=='completed' && x.date>=TODAY)
+      .sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)).map(x=>({ date:x.date, time:x.time, r:x.round, tr:x.totalRounds }));
+    card.chg.changedKeys = [];
+    card.chg.items.forEach(it=>{ if(it.act==='move') card.chg.changedKeys.push(it.to.t+'|'+it.to.date+'|'+it.to.h); else if(it.act==='delay' && it.result) card.chg.changedKeys.push(it.result.t+'|'+it.result.date+'|'+it.result.h); });
     return true;
   });
   if(ok){
+    (card.chg.changedKeys||[]).forEach(k=> chgSessionKeys.add(k));
+    const fk = (card.chg.changedKeys||[])[0];
+    if(fk){ const [ft,fd]=fk.split('|'); spTeacher=ft; flashTeacher=ft; spMonth=fd.slice(0,7); }
+    delete card.chg.changedKeys;
     card.chg.status = 'applied'; card.chg.by = viewer; card.chg.at = new Date().toISOString();
     render(); toast('스케줄 매니저(시범판)에 반영했어요.');
     if(card.author!==viewer) sendPush([{ to:card.author, title:`✅ 일정변경 반영됨 · ${card.student}`, body: short(card.chg.items.map(chgLine).join(' / '),90), cardId:card.id, branch:card.branch }]);
@@ -1069,7 +1094,7 @@ function renderSchedPanel(){
     cells.forEach(date=>{
       if(!date){ cal+=`<div class="cal-cell e"></div>`; return; }
       const r = workRangeOn(spTeacher, date), items=[];
-      sessions.filter(s=>s.teacherId===spTeacher && s.date===date).forEach(s=> items.push({t:s.time, k: newSessionKeys.has(spTeacher+'|'+date+'|'+tH(s.time))?'new':'', x:`${s.time.endsWith(':30')?s.time:s.time.slice(0,2)+'시'} ${s.student}${s.r?' '+s.r+'/'+(s.tr||'?'):''}`}));
+      sessions.filter(s=>s.teacherId===spTeacher && s.date===date).forEach(s=>{ const key=spTeacher+'|'+date+'|'+tH(s.time); items.push({t:s.time, k: newSessionKeys.has(key)?'new':(chgSessionKeys.has(key)?'chg':''), x:`${s.first?'🌱':''}${s.time.endsWith(':30')?s.time:s.time.slice(0,2)+'시'} ${s.student}${s.r?' '+s.r+'/'+(s.tr||'?'):''}`}); });
       const cd = closureOn(date, spTeacher);
       if(r && !cd) for(const h of r.hours){
         const t=hh(h); if(items.find(i=>i.t===t)) continue;
@@ -1089,7 +1114,7 @@ function renderSchedPanel(){
         <h3 style="margin:0">${y}년 ${m}월 · ${PEOPLE[spTeacher]} 선생님</h3>
         <div class="monthnav"><button class="btn secondary tiny" data-mn="-1">◀</button><button class="btn secondary tiny" data-mn="0">이번달</button><button class="btn secondary tiny" data-mn="1">▶</button></div>
       </div>
-      <div class="legend"><span class="tt">수업</span><span class="tt new">방금 등록</span><span class="tt blocked">쉬는시간</span><span class="tt fixed">가능(고정)</span><span class="tt open">가능(하루)</span></div>
+      <div class="legend"><span class="tt">수업</span><span class="tt new">방금 등록</span><span class="tt chg">방금 변경</span><span class="tt">🌱 신규 첫수업</span><span class="tt blocked">쉬는시간</span><span class="tt fixed">가능(고정)</span><span class="tt open">가능(하루)</span></div>
       ${cal}</div>`;
   }
 

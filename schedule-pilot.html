@@ -309,6 +309,7 @@
   .dg{font-weight:800; color:var(--navy); font-size:15px; padding:10px 12px; background:#EEF2F8; border-radius:8px; margin:6px 0 8px;}
   .dgs{font-weight:800; color:var(--navy); font-size:14px; margin:10px 0 4px; border-bottom:2px solid var(--navy); padding-bottom:3px;}
   @media (max-width:700px){ .tt-cell.empty-slot{display:none;} .cal-cell{min-height:56px;} .tt-cell{font-size:8.5px;} }
+  .first-tag{color:#15803D; font-weight:800; margin-right:2px;}
 </style>
 </head>
 <body>
@@ -812,6 +813,16 @@ function sessionPaymentDone(s, student){
   }
   return !!(s.paymentFlag && s.paid);
 }
+// 🌱 신규 첫수업: 학생의 가장 빠른 수업(1회차) — 결제 표시와 상관없이
+let _firstSess = { at:0, ids:null };
+function isFirstSession(s){
+  if(!_firstSess.ids){
+    const f = {}; (data.sessions||[]).forEach(x=>{ if(x.status==='delayed_moved') return; const c=f[x.studentId]; if(!c || (x.date+x.time) < (c.date+c.time)) f[x.studentId]=x; });
+    _firstSess = { at:Date.now(), ids:new Set(Object.values(f).filter(x=>x.round===1).map(x=>x.id)) };
+  }
+  return _firstSess.ids.has(s.id);
+}
+const FIRST_TAG = '<span class="first-tag" title="신규 첫수업">🌱</span>';
 function studentById(id){
   return data.students.find(x=>x.id===id);
 }
@@ -1066,6 +1077,7 @@ function expandBlocksForMonth(monthStr, teacherFilterId){
 
 // ---- rendering ----
 function render(){
+  _firstSess.ids = null;
   // Access check first — nothing below runs unless this window is unlocked.
   if(!passAccessGate()) return;
 
@@ -1567,7 +1579,7 @@ function renderTimetable(root){
           const hasNote = s.notes && s.notes.trim();
           const noteCls = hasNote ? ' has-note' : '';
           const noteTitle = hasNote ? ` title="📝 ${escapeHtml(s.notes)}"` : '';
-          return `<div class="tt-cell ${cls}${dueCls}${noticeCls}${noteCls}" data-session-id="${s.id}"${noteTitle}>${noshowPrefix}${duePrefix}${s.time} ${studentName(s.studentId)}${abbr?' '+abbr:''} ${sessionRoundLabel(s, student)}</div>`;
+          return `<div class="tt-cell ${cls}${dueCls}${noticeCls}${noteCls}" data-session-id="${s.id}"${noteTitle}>${isFirstSession(s)?FIRST_TAG:''}${noshowPrefix}${duePrefix}${s.time} ${studentName(s.studentId)}${abbr?' '+abbr:''} ${sessionRoundLabel(s, student)}</div>`;
         }).join('')}
       </div>`;
     });
@@ -1802,7 +1814,7 @@ function renderSessionRow(s){
 
   return `<tr${rowStyle}>
     <td>${s.time}</td>
-    <td>${isDue ? '<span class="pay-tag">⭐결제! </span>' : ''}${s.status==='noshow' ? '<span class="noshow-tag">❗당취 </span>' : ''}${nameHtml}</td>
+    <td>${isFirstSession(s) ? '<span class="first-tag">🌱첫수업 </span>' : ''}${isDue ? '<span class="pay-tag">⭐결제! </span>' : ''}${s.status==='noshow' ? '<span class="noshow-tag">❗당취 </span>' : ''}${nameHtml}</td>
     <td>${subjectLabelsFull(student)}</td>
     <td>${sessionRoundLabel(s, student)}</td>
     <td>${teacherName(s.teacherId)}</td>
