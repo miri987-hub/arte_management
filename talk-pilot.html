@@ -433,6 +433,7 @@ const isOffDay = (t,date)=> workRules.some(r=>r.teacherId===t && r.mode==='off' 
 // 빠른 계산용 색인 + 대구점 연장 대기 (8주→7회차, 4주→3회차, 12주→10회차가 지나기 전엔 그 자리를 '가능'으로 안 올려요)
 let _ix = { sig:null, booked:null, holds:[] };
 const EXT_RELEASE = { 4:3, 8:7, 12:10 };
+const HOLD_SPEECH_IDS = ['voice','care','smart','pt','business','communication','group','stewardess','middle_school_speech'];   // 스피치 항목
 const extRelease = n=> EXT_RELEASE[n] || (n<=8 ? n-1 : n-2);
 function buildHolds(d, today){
   const tb = {}; (d.teachers||[]).forEach(t=> tb[t.id] = t.branch||'daegu');
@@ -446,10 +447,18 @@ function buildHolds(d, today){
     if(!list.length) return;
     const last = list[list.length-1];
     if(last.date < today || tb[last.teacherId]!=='daegu') return;
-    const n = lastPart ? lastPart.size : (+st.totalSessions || list.length); if(n<3) return;
+    const n = lastPart ? lastPart.size : (+st.totalSessions || list.length);
+    if(!EXT_RELEASE[n]) return;                       // 4·8·12회 과정만 (3회 같은 단기 과정은 안 잡아요)
+    if(!(st.subjects||[]).some(id=>HOLD_SPEECH_IDS.includes(id))) return;   // 스피치 과목 학생만 (면접 등은 안 잡아요)
+    // 매주 같은 요일·시간으로 다니는 학생만. 보강으로 1~2번 다른 요일·시간에 간 건 괜찮아요
+    //  → 가장 많이 다닌 요일·시간을 그 학생의 '원래 자리'로 봐요
+    const cnt = {}; list.forEach(x=>{ const k=weekdayOf(x.date)+'|'+x.time; cnt[k]=(cnt[k]||0)+1; });
+    const [regKey, regN] = Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0];
+    if(regN < Math.max(2, list.length-2)) return;
+    const [regDow, regTime] = [ +regKey.split('|')[0], regKey.split('|')[1] ];
     const rel = list[Math.min(extRelease(n), list.length)-1];
     if(!rel || rel.date <= today) return;
-    holds.push({ t:last.teacherId, dow:weekdayOf(last.date), time:last.time, after:last.date, until:rel.date, student:st.name, n });
+    holds.push({ t:(list.filter(x=>weekdayOf(x.date)===regDow && x.time===regTime).pop()||last).teacherId, dow:regDow, time:regTime, after:last.date, until:rel.date, student:st.name, n });
   });
   return holds;
 }
@@ -982,7 +991,9 @@ function renderSchedPanel(){
         const t=hh(h); if(items.find(i=>i.t===t)) continue;
         const b=blockHit(spTeacher,date,t);
         if(b){ if(!items.find(i=>i.k==='blocked')) items.push({t,k:'blocked',x:b.startTime==='00:00'?b.label:`${b.startTime.slice(0,2)}시 ${b.label}`}); continue; }
-        if(date>=TODAY && slotStatus(spTeacher,date,h)==='open') items.push({t, k: covered.has(date+'|'+h)?'fixed':'open', x:`${h%1?hh(h):h+'시'} 가능`});
+        const _st = date>=TODAY ? slotStatus(spTeacher,date,h) : '';
+        if(_st==='open') items.push({t, k: covered.has(date+'|'+h)?'fixed':'open', x:`${h%1?hh(h):h+'시'} 가능`});
+        else if(_st==='hold') items.push({t, k:'open', x:`${h%1?hh(h):h+'시'} 연장확인중`});
       }
       items.sort((a,b)=>a.t.localeCompare(b.t));
       cal += `<div class="cal-cell ${date===TODAY?'today':''}"><div class="cal-dn" style="${weekdayOf(date)===0?'color:var(--red)':''}">${+date.slice(8)}</div>

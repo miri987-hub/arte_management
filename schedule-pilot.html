@@ -233,6 +233,7 @@
   .ov-line.hold{color:#92400E;}
   .talkreg .btn{display:inline-block; text-decoration:none;}
   .newpkg{display:block; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:8px 10px; margin:6px 0 10px; font-size:13px; cursor:pointer;}
+  .tt-cell.empty-slot.hold{background:#FEF3C7 !important; color:#92400E !important; border-style:dashed !important;}
   .pilot-ribbon{position:sticky; top:0; z-index:9999; background:repeating-linear-gradient(135deg,#16A34A 0 22px,#15803D 22px 44px); color:#fff; text-align:center; font-weight:800; font-size:14px; letter-spacing:.5px; padding:8px 10px; box-shadow:0 2px 6px rgba(0,0,0,.15);}
   .pilot-ribbon small{font-weight:600; opacity:.9; margin-left:6px;}
   @media (max-width:600px){ .pilot-ribbon small{display:block; margin:2px 0 0; font-size:12px;} }
@@ -1534,15 +1535,15 @@ function renderTimetable(root){
         const usedHours = usedHoursFor(combined);
         const slotHours = ttRange ? ttRange.hours : FULL_SLOT_DISPLAY_HOURS;
         const emptySlots = slotHours
-          .filter(h=> dateStr>=todayStr() && (ttRange ? slotStatus(timetableTeacherId, dateStr, h)==='open' : !usedHours.has(h)))
-          .map(h=>({ type:'empty', time: hh2(h) }));
+          .filter(h=> dateStr>=todayStr() && (ttRange ? ['open','hold'].includes(slotStatus(timetableTeacherId, dateStr, h)) : !usedHours.has(h)))
+          .map(h=>{ const hd = ttRange && holdHit(timetableTeacherId, dateStr, h); return { type:'empty', time: hh2(h), hold: hd ? hd.student : null }; });
         combined = [...combined, ...emptySlots].sort((a,b)=>a.time.localeCompare(b.time));
       }
       html += `<div class="cal-cell ${isToday?'today':''}">
         <div class="cal-daynum ${dayLabelClass}" ${holiday?`title="${holiday}"`:''}>${dayNum} (${dayNames[dow]})${holiday?` <span class="holiday-tag">${holiday}</span>`:''}${closedDay?` <span class="closed-tag">휴원 · ${escapeHtml(closedDay.name)}</span>`:(closedAll?` <span class="closed-tag" style="background:#16A34A">${escapeHtml(closedAll.name)} 휴원 · 수업함</span>`:'')}</div>
         ${combined.map(item=>{
           if(item.type==='empty'){
-            return `<div class="tt-cell empty-slot">${item.time} 가능</div>`;
+            return item.hold ? `<div class="tt-cell empty-slot hold" title="${escapeHtml(item.hold)} 학생 연장 확인 중 (예약은 가능해요)">${item.time} 연장확인중</div>` : `<div class="tt-cell empty-slot">${item.time} 가능</div>`;
           }
           if(item.type==='block'){
             const b = item.b;
@@ -3435,6 +3436,7 @@ function ix(){
 // ★ 대구점 연장 대기: 8주 과정은 7회차, 4주는 3회차, 12주는 10회차 수업이 지나기 전까지
 //   마지막 수업 다음 주부터 같은 요일·시간은 '가능'으로 올리지 않아요 (연장할 수도 있으니까)
 const EXT_RELEASE = { 4:3, 8:7, 12:10 };
+const HOLD_SPEECH_IDS = ['voice','care','smart','pt','business','communication','group','stewardess','middle_school_speech'];   // 스피치 항목
 const extRelease = n=> EXT_RELEASE[n] || (n<=8 ? n-1 : n-2);
 function buildHolds(d, today){
   const tb = {}; (d.teachers||[]).forEach(t=> tb[t.id] = t.branch||'daegu');
@@ -3448,10 +3450,18 @@ function buildHolds(d, today){
     if(!list.length) return;
     const last = list[list.length-1];
     if(last.date < today || tb[last.teacherId]!=='daegu') return;
-    const n = lastPart ? lastPart.size : (+st.totalSessions || list.length); if(n<3) return;
+    const n = lastPart ? lastPart.size : (+st.totalSessions || list.length);
+    if(!EXT_RELEASE[n]) return;                       // 4·8·12회 과정만 (3회 같은 단기 과정은 안 잡아요)
+    if(!(st.subjects||[]).some(id=>HOLD_SPEECH_IDS.includes(id))) return;   // 스피치 과목 학생만 (면접 등은 안 잡아요)
+    // 매주 같은 요일·시간으로 다니는 학생만. 보강으로 1~2번 다른 요일·시간에 간 건 괜찮아요
+    //  → 가장 많이 다닌 요일·시간을 그 학생의 '원래 자리'로 봐요
+    const cnt = {}; list.forEach(x=>{ const k=weekdayOf(x.date)+'|'+x.time; cnt[k]=(cnt[k]||0)+1; });
+    const [regKey, regN] = Object.entries(cnt).sort((a,b)=>b[1]-a[1])[0];
+    if(regN < Math.max(2, list.length-2)) return;
+    const [regDow, regTime] = [ +regKey.split('|')[0], regKey.split('|')[1] ];
     const rel = list[Math.min(extRelease(n), list.length)-1];
     if(!rel || rel.date <= today) return;        // 연장 확인 회차가 지났으면 풀어요
-    holds.push({ t:last.teacherId, dow:weekdayOf(last.date), time:last.time, after:last.date, until:rel.date, round:extRelease(n), student:st.name, n });
+    holds.push({ t:(list.filter(x=>weekdayOf(x.date)===regDow && x.time===regTime).pop()||last).teacherId, dow:regDow, time:regTime, after:last.date, until:rel.date, round:extRelease(n), student:st.name, n });
   });
   return holds;
 }
