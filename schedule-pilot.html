@@ -316,6 +316,12 @@
   .dgs{font-weight:800; color:var(--navy); font-size:14px; margin:10px 0 4px; border-bottom:2px solid var(--navy); padding-bottom:3px;}
   @media (max-width:700px){ .tt-cell.empty-slot{display:none;} .cal-cell{min-height:56px;} .tt-cell{font-size:8.5px;} }
   .first-tag{color:#15803D; font-weight:800; margin-right:2px;}
+  .pmode{display:inline-flex; align-self:flex-start; width:max-content; background:#EEF0F3; border-radius:9px; padding:3px; gap:3px; margin-bottom:8px;}
+  .pmode button{border:0; background:transparent; padding:6px 12px; border-radius:7px; font-family:inherit; font-weight:700; color:#6B7280; cursor:pointer; font-size:13px;}
+  .pmode button.on{background:#fff; color:#111827; box-shadow:0 1px 2px rgba(0,0,0,.1);}
+  .pdays{display:grid; gap:4px; max-width:460px;}
+  .pdrow{display:flex; gap:6px; align-items:center; padding:5px 8px; background:#F8FAFC; border-radius:8px; font-size:13.5px;}
+  .pdrow.off{opacity:.6;} .pdrow .pd-d{min-width:46px;} .pdrow select{width:68px !important; min-width:0; padding:4px 6px;} .pdrow .alltxt{color:#15803D; font-weight:700; min-width:176px;}
 </style>
 </head>
 <body>
@@ -3814,18 +3820,32 @@ function renderAvail(root){
 }
 
 // ---------------- 면접 일정 짜기 (운영팀만) ----------------
-const PL = { branch:'daegu', tids:[], want:'any', len:'auto', student:'', exam:addDays(todayStr(),42), from:todayStr(), count:6, days:[1,2,3,4,5], startH:16, endH:22, picked:[], result:null, showAll:false };
+const PL = { branch:'daegu', tids:[], want:'any', len:'auto', student:'', exam:addDays(todayStr(),42), from:todayStr(), count:6, days:[1,2,3,4,5], startH:16, endH:22, dayMode:'same', dh:null, picked:[], result:null, showAll:false };
 function planLen(){ const len = PL.len==='auto' ? (PL.want==='100'?100:50) : +PL.len; return { len, note:(PL.want!=='any' && +PL.want!==len) ? `학생은 ${PL.want}분 희망 · ${len}분 과정으로 짜요` : '' }; }
-function planDates(){ const out=[]; let d=PL.from; while(d<PL.exam){ if(PL.days.includes(weekdayOf(d))) out.push(d); d=addDays(d,1); } return out; }
-function canStart(t,date,h,len){ const need=len===100?[h,h+1]:[h]; if(need[need.length-1]>=PL.endH) return false; return need.every(x=>slotStatus(t,date,x)==='open'); }
-function openStarts(t,date,len){ const r=[]; for(let h=PL.startH;h<PL.endH;h++) if(canStart(t,date,h,len)) r.push(h); return r; }
+// 학생 가능 시간: 모든 요일 같은 시간 / 요일별로 다르게 (하루 종일 = 9~22시)
+const PL_ALL = [9,22];
+function plDefaultDh(){ const o={}; [0,1,2,3,4,5,6].forEach(d=> o[d]={ on:PL.days.includes(d)||d===6, s:PL.startH, e:PL.endH, all:d===6 }); return o; }
+function dayRange(date){
+  const w = weekdayOf(date);
+  if(PL.dayMode!=='each') return PL.days.includes(w) ? [PL.startH, PL.endH] : null;
+  const r = (PL.dh||{})[w]; if(!r || !r.on) return null;
+  return r.all ? PL_ALL : [r.s, r.e];
+}
+function planDates(){ const out=[]; let d=PL.from; while(d<PL.exam){ if(dayRange(d)) out.push(d); d=addDays(d,1); } return out; }
+// 연강: 바로 다음 시간(1시간 뒤) 또는 1시간 30분 뒤 시작 (예: 12시 + 1시 30분)도 연강으로 봐요
+function inPlanRange(date,h){ const R=dayRange(date); return !!R && h>=R[0] && h<R[1]; }
+function pairEnd(t,date,h){ return [h+1,h+1.5].find(x=> inPlanRange(date,x) && slotStatus(t,date,x)==='open') ?? null; }
+function canStart(t,date,h,len){ if(!inPlanRange(date,h) || slotStatus(t,date,h)!=='open') return false; return len===100 ? pairEnd(t,date,h)!=null : true; }
+// 시작 후보: 그 선생님 그날 근무칸 그대로 (12:30·13:30처럼 30분 시작도 포함)
+function openStarts(t,date,len){ const R=dayRange(date); if(!R) return []; const w=workRangeOn(t,date); if(!w) return [];
+  const cands=[...new Set(w.hours)].filter(h=>h>=R[0] && h<R[1]).sort((a,b)=>a-b); return cands.filter(h=>canStart(t,date,h,len)); }
 function adjScore(t,date,h,len){ const span=len===100?2:1; return (hourBooked(t,date,h-1)?1:0)+(hourBooked(t,date,h+span)?1:0); }
 function teacherDays(t,len,lo,hi){ return planDates().filter(d=>(!lo||d>=lo)&&(!hi||d<hi)&&openStarts(t,d,len).length); }
 function spread(list,k){ if(k<=0) return []; if(k>=list.length) return list.slice(); const out=[]; for(let i=0;i<k;i++){ const idx=k===1?list.length-1:Math.round(i*(list.length-1)/(k-1)); if(!out.includes(list[idx])) out.push(list[idx]); } for(let i=list.length-1;out.length<k&&i>=0;i--) if(!out.includes(list[i])) out.push(list[i]); return out.sort(); }
 function chooseHours(t,dates,len){
   const freq={}; dates.forEach(d=>openStarts(t,d,len).forEach(h=>freq[h]=(freq[h]||0)+1));
   return dates.map(d=>{ const best=openStarts(t,d,len).map(h=>({h,a:adjScore(t,d,h,len)})).sort((x,y)=>(y.a-x.a)||((freq[y.h]||0)-(freq[x.h]||0))||(x.h-y.h))[0];
-    return { date:d, who:t, hours:len===100?[best.h,best.h+1]:[best.h], adj:best.a>0 }; });
+    return { date:d, who:t, hours:len===100?[best.h,pairEnd(t,d,best.h)]:[best.h], adj:best.a>0 }; });
 }
 function soloPlan(t,len){ const days=teacherDays(t,len); return days.length<PL.count?null:chooseHours(t,spread(days,PL.count),len); }
 // locked: 내가 직접 고른 회차(고정). 나머지를 채워요.
@@ -3849,12 +3869,12 @@ function bestEffortPlan(ids,len,locked){
       if(plan.length>=PL.count) break;
       const day=plan.filter(p=>p.date===d); if(day.length!==1) continue;
       const e=day[0], t=e.who, h=e.hours[0];
-      const ok=x=> x>=PL.startH && x<PL.endH && slotStatus(t,d,x)==='open';
-      let add = [h+1,h-1].find(ok);
+      const R=dayRange(d)||[0,0]; const ok=x=> x>=R[0] && x<R[1] && slotStatus(t,d,x)==='open';
+      let add = [h+1,h+1.5,h-1,h-1.5].find(ok);
       if(add==null && !e.mine){
         // 고정이 아니면 그날 시간을 옮겨서라도 이어지는 두 칸을 찾기
-        const pairs=openStarts(t,d,50).filter(x=>ok(x+1)).sort((x,y)=>adjScore(t,d,y,100)-adjScore(t,d,x,100)||x-y);
-        if(pairs.length){ e.hours=[pairs[0]]; e.adj=adjScore(t,d,pairs[0],50)>0; add=pairs[0]+1; }
+        const pairs=openStarts(t,d,50).filter(x=>ok(x+1)||ok(x+1.5)).sort((x,y)=>adjScore(t,d,y,100)-adjScore(t,d,x,100)||x-y);
+        if(pairs.length){ e.hours=[pairs[0]]; e.adj=adjScore(t,d,pairs[0],50)>0; add=ok(pairs[0]+1)?pairs[0]+1:pairs[0]+1.5; }
       }
       if(add!=null){ e.sameDay=true; plan.push({ date:d, who:t, hours:[add], adj:adjScore(t,d,add,50)>0, sameDay:true }); }
     }
@@ -3873,10 +3893,10 @@ function addPick(s){
   const same = PL.picked.filter(p=>p.date===s.date && p.who===s.who);
   if(same.length){
     const h=s.hours[0];
-    const joined = len===50 && same.length===1 && Math.abs(same[0].hours[0]-h)===1;
+    const joined = len===50 && same.length===1 && [1,1.5].includes(Math.abs(same[0].hours[0]-h));
     if(!joined){
       PL.picked = PL.picked.filter(p=>!(p.date===s.date && p.who===s.who));
-      if(!other.length) toast(`${fmtMD(s.date)}은 ${hourKo(h)}로 바꿨어요. 같은 날 2회는 바로 이어지는 시간만 돼요.`);
+      if(!other.length) toast(`${fmtMD(s.date)}은 ${hourKo(h)}로 바꿨어요. 같은 날 2회는 이어지는 시간(1시간 또는 1시간 30분 뒤)만 돼요.`);
     } else { same[0].sameDay=true; s.sameDay=true; }
   }
   PL.picked.push({...s});
@@ -3897,7 +3917,7 @@ function planKakaoText(){
   const shortH = h=>{ const f=Math.floor(h), n=f<=12?f:f-12; return `${n}시${h%1?' 30분':''}`; };
   while(i < ses.length){
     const a = ses[i], b = ses[i+1];
-    if(b && b.date===a.date && b.who===a.who && b.h-a.h===1){ lines.push(`${i+1},${i+2}회 : ${md(a.date)} ${hourKo(a.h)}+${shortH(b.h)}`); i+=2; }
+    if(b && b.date===a.date && b.who===a.who && (b.h-a.h===1 || b.h-a.h===1.5)){ lines.push(`${i+1},${i+2}회 : ${md(a.date)} ${hourKo(a.h)}+${shortH(b.h)}`); i+=2; }
     else { lines.push(`${i+1}회 : ${md(a.date)} ${hourKo(a.h)}`); i+=1; }
   }
   return lines.join('\n');
@@ -3918,8 +3938,17 @@ function renderPlanner(root){
         <div class="field"><label>수업 시작 가능일</label><input type="date" id="pFrom" value="${PL.from}"></div>
         <div class="field"><label>희망 횟수</label><input type="number" id="pCount" min="1" value="${PL.count}"></div>
         <div class="field"><label>짤 과정 (우리 쪽)</label><select id="pLen"><option value="auto">희망대로</option><option value="50">50분으로</option><option value="100">100분으로</option></select></div>
-        <div class="field"><label>가능 시간 (시작~끝)</label><div class="row" style="gap:6px; flex-wrap:nowrap"><select id="pSH">${[9,10,11,12,13,14,15,16,17,18,19,20].map(h=>`<option ${PL.startH===h?'selected':''}>${h}</option>`).join('')}</select><span style="align-self:center">~</span><select id="pEH">${[12,13,14,15,16,17,18,19,20,21,22].map(h=>`<option ${PL.endH===h?'selected':''}>${h}</option>`).join('')}</select></div></div>
-        <div class="field"><label>가능 요일</label><div class="row" style="gap:4px 10px">${[1,2,3,4,5,6,0].map(d=>`<label class="chk"><input type="checkbox" class="pDay" value="${d}" ${PL.days.includes(d)?'checked':''}> ${DAYN[d]}</label>`).join('')}</div></div>
+      </div>
+      <div class="field"><label>학생 가능 시간</label>
+        <div class="pmode"><button type="button" data-pmode="same" class="${PL.dayMode!=='each'?'on':''}">모든 요일 같은 시간</button><button type="button" data-pmode="each" class="${PL.dayMode==='each'?'on':''}">요일별로 다르게</button></div>
+        ${PL.dayMode!=='each' ? `<div class="row" style="gap:10px; align-items:center; flex-wrap:wrap">
+            <div class="row" style="gap:6px; flex-wrap:nowrap"><select id="pSH">${[9,10,11,12,13,14,15,16,17,18,19,20].map(h=>`<option ${PL.startH===h?'selected':''}>${h}</option>`).join('')}</select><span style="align-self:center">~</span><select id="pEH">${[12,13,14,15,16,17,18,19,20,21,22].map(h=>`<option ${PL.endH===h?'selected':''}>${h}</option>`).join('')}</select><span style="align-self:center">시</span></div>
+            <div class="row" style="gap:4px 10px">${[1,2,3,4,5,6,0].map(d=>`<label class="chk"><input type="checkbox" class="pDay" value="${d}" ${PL.days.includes(d)?'checked':''}> ${DAYN[d]}</label>`).join('')}</div></div>`
+        : `<div class="pdays">${[1,2,3,4,5,6,0].map(d=>{ const r=PL.dh[d]; return `<div class="pdrow ${r.on?'':'off'}">
+            <label class="chk pd-d"><input type="checkbox" class="pdOn" data-d="${d}" ${r.on?'checked':''}> <b style="${d===0?'color:var(--red)':d===6?'color:#2563EB':''}">${DAYN[d]}</b></label>
+            ${r.on?`${r.all?`<span class="alltxt">하루 종일 (9~22시)</span>`:`<select class="pdS" data-d="${d}">${[9,10,11,12,13,14,15,16,17,18,19,20].map(h=>`<option ${r.s===h?'selected':''}>${h}</option>`).join('')}</select><span>~</span><select class="pdE" data-d="${d}">${[12,13,14,15,16,17,18,19,20,21,22].map(h=>`<option ${r.e===h?'selected':''}>${h}</option>`).join('')}</select><span>시</span>`}
+            <label class="chk"><input type="checkbox" class="pdAll" data-d="${d}" ${r.all?'checked':''}> 하루 종일</label>`:'<span class="muted">안 됨</span>'}
+          </div>`; }).join('')}</div>`}
       </div>
       <div class="field"><label>맡길 선생님 (여러 명 가능)</label><div class="tpick">${bT.map(t=>`<button type="button" class="${PL.tids.includes(t.id)?'on':''}" data-tp="${t.id}">${escapeHtml(t.name)}</button>`).join('')}</div></div>
       ${noRules.length?`<div class="warnline">⚠ ${noRules.map(t=>escapeHtml(t.name)).join(', ')} 선생님은 근무시간이 아직 없어서 빈 시간이 안 나와요. 가능시간 탭에서 먼저 넣어주세요.</div>`:''}
@@ -3937,13 +3966,15 @@ function renderPlanner(root){
       ${PL.picked.length?`<pre class="kakao-prev">${escapeHtml(planKakaoText())}</pre>`:''}
     </div>
     ${PL.showAll?`<div class="panel"><h3>면접일 전까지 고른 선생님들 빈 시간 <span class="muted">· ${len}분 기준 · 눌러서 고르기</span></h3>
-      ${planDates().map(d=>{ const rows=bT.filter(t=>PL.tids.includes(t.id)).map(t=>{ const hs=openStarts(t.id,d,len); return hs.length?`<div class="av-row"><span class="av-t">${escapeHtml(t.name)}</span><span>${hs.map(h=>`<button class="hb ${PL.picked.some(p=>p.date===d&&p.who===t.id&&p.hours[0]===h)?'on':''}" data-pick="${d}|${t.id}|${h}">${h}시</button>`).join('')}</span></div>`:''; }).join('');
+      ${planDates().map(d=>{ const rows=bT.filter(t=>PL.tids.includes(t.id)).map(t=>{ const hs=openStarts(t.id,d,len); return hs.length?`<div class="av-row"><span class="av-t">${escapeHtml(t.name)}</span><span>${hs.map(h=>`<button class="hb ${PL.picked.some(p=>p.date===d&&p.who===t.id&&p.hours[0]===h)?'on':''}" data-pick="${d}|${t.id}|${h}">${h%1?hh2(h):h+'시'}</button>`).join('')}</span></div>`:''; }).join('');
         return rows?`<div class="av-day"><div class="av-d">${fmtMD(d)} (${DAYN[weekdayOf(d)]})</div>${rows}</div>`:''; }).join('')||'<div class="empty">조건에 맞는 빈 시간이 없어요.</div>'}</div>`:''}`;
   const g=id=>document.getElementById(id);
   g('pWant').value=PL.want; g('pLen').value=PL.len;
-  const sync=()=>{ PL.student=g('pStu').value; PL.want=g('pWant').value; PL.len=g('pLen').value; PL.exam=g('pExam').value||PL.exam; PL.from=g('pFrom').value||PL.from; PL.count=Math.max(1,+g('pCount').value||1); PL.startH=+g('pSH').value; PL.endH=+g('pEH').value; PL.days=[...document.querySelectorAll('.pDay:checked')].map(c=>+c.value); };
-  ['pWant','pLen','pExam','pFrom','pCount','pSH','pEH'].forEach(id=> g(id).onchange=()=>{ sync(); PL.result=null; render(); });
-  document.querySelectorAll('.pDay').forEach(c=> c.onchange=()=>{ sync(); PL.result=null; render(); });
+  const sync=()=>{ PL.student=g('pStu').value; PL.want=g('pWant').value; PL.len=g('pLen').value; PL.exam=g('pExam').value||PL.exam; PL.from=g('pFrom').value||PL.from; PL.count=Math.max(1,+g('pCount').value||1); if(PL.dayMode!=='each'){ PL.startH=+g('pSH').value; PL.endH=+g('pEH').value; PL.days=[...document.querySelectorAll('.pDay:checked')].map(c=>+c.value); }
+    else { document.querySelectorAll('.pdOn').forEach(c=>{ PL.dh[+c.dataset.d].on=c.checked; }); document.querySelectorAll('.pdS').forEach(c=>{ PL.dh[+c.dataset.d].s=+c.value; }); document.querySelectorAll('.pdE').forEach(c=>{ PL.dh[+c.dataset.d].e=+c.value; }); document.querySelectorAll('.pdAll').forEach(c=>{ PL.dh[+c.dataset.d].all=c.checked; }); } };
+  ['pWant','pLen','pExam','pFrom','pCount','pSH','pEH'].forEach(id=>{ const el=g(id); if(el) el.onchange=()=>{ sync(); PL.result=null; render(); }; });
+  document.querySelectorAll('.pDay,.pdOn,.pdS,.pdE,.pdAll').forEach(c=> c.onchange=()=>{ sync(); PL.result=null; render(); });
+  document.querySelectorAll('[data-pmode]').forEach(b=> b.onclick=()=>{ sync(); const m=b.dataset.pmode; if(m===PL.dayMode) return; if(m==='each' && !PL.dh) PL.dh=plDefaultDh(); PL.dayMode=m; PL.result=null; render(); });
   g('pStu').oninput=()=>{ PL.student=g('pStu').value; };
   root.querySelectorAll('[data-pb]').forEach(b=> b.onclick=()=>{ sync(); PL.branch=b.dataset.pb; PL.tids=[]; PL.picked=[]; PL.result=null; render(); });
   root.querySelectorAll('[data-tp]').forEach(b=> b.onclick=()=>{ sync(); const id=b.dataset.tp; PL.tids=PL.tids.includes(id)?PL.tids.filter(x=>x!==id):[...PL.tids,id]; PL.result=null; render(); });
@@ -3966,7 +3997,7 @@ function renderPlanner(root){
   const clean = x=>{ const { mine, ...rest } = x; return rest; };
   root.querySelectorAll('[data-use]').forEach(b=> b.onclick=()=>{ PL.picked=PL.result[+b.dataset.use].plan.map(s=>({...clean(s)})); refreshMix(); render(); });
   root.querySelectorAll('[data-chk]').forEach(c=> c.onchange=()=>{ const [i,j]=c.dataset.chk.split('|').map(Number); const s=clean(PL.result[i].plan[j]); const k=PL.picked.findIndex(x=>sameSlot(x,s)); if(c.checked&&k<0) addPick(s); if(!c.checked&&k>=0) PL.picked.splice(k,1); refreshMix(); render(); });
-  root.querySelectorAll('[data-pick]').forEach(b=> b.onclick=()=>{ const [d,t,h]=b.dataset.pick.split('|'); const { len }=planLen(); const i=PL.picked.findIndex(p=>p.date===d&&p.who===t&&p.hours[0]===+h); if(i>=0) PL.picked.splice(i,1); else addPick({date:d,who:t,hours:len===100?[+h,+h+1]:[+h]}); refreshMix(); render(); });
+  root.querySelectorAll('[data-pick]').forEach(b=> b.onclick=()=>{ const [d,t,h]=b.dataset.pick.split('|'); const { len }=planLen(); const i=PL.picked.findIndex(p=>p.date===d&&p.who===t&&p.hours[0]===+h); if(i>=0) PL.picked.splice(i,1); else addPick({date:d,who:t,hours:len===100?[+h,pairEnd(t,d,+h)??(+h+1)]:[+h]}); refreshMix(); render(); });
   const pClr=document.getElementById('pClear'); if(pClr) pClr.onclick=()=>{ PL.picked=[]; refreshMix(); render(); };
   root.querySelectorAll('[data-unpick]').forEach(b=> b.onclick=()=>{ const [d,t,h]=b.dataset.unpick.split('|'); PL.picked=PL.picked.filter(p=>!(p.date===d&&p.who===t&&p.hours[0]===+h)); refreshMix(); render(); });
   g('pReg').onclick=()=> openPlanRegister();
