@@ -232,6 +232,12 @@
   .pay-link{color:inherit; text-decoration:underline; font-weight:700; cursor:pointer;}
   .ov-line.hold{color:#92400E;}
   .talkreg .btn{display:inline-block; text-decoration:none;}
+  .addkind{display:grid; grid-template-columns:1fr 1fr; gap:8px; margin:4px 0 10px;}
+  .addkind .ak{border:2px solid #D6DEE8; background:#fff; border-radius:10px; padding:10px; text-align:left; cursor:pointer; font-family:inherit; font-size:14px; line-height:1.4;}
+  .addkind .ak small{display:block; color:#6B7280; font-size:12px; font-weight:500; margin-top:2px;}
+  .addkind .ak.on{border-color:#2563EB; background:#EFF6FF;}
+  .addkind .ak[data-addkind="pkg"].on{border-color:#15803D; background:#F0FDF4;}
+  .pkgsplit{background:#FFFBEA; border:1px solid #F1E2A6; border-radius:8px; padding:8px 10px; font-size:13px; margin-bottom:10px; line-height:1.9;}
   .newpkg{display:block; background:#EFF6FF; border:1px solid #BFDBFE; border-radius:8px; padding:8px 10px; margin:6px 0 10px; font-size:13px; cursor:pointer;}
   .tt-cell.empty-slot.hold{background:#FEF3C7 !important; color:#92400E !important; border-style:dashed !important;}
   .kakao-prev{background:#FEF9C3; border:1px solid #FDE68A; border-radius:8px; padding:8px 10px; margin:10px 0 0; font:13px/1.6 inherit; white-space:pre-wrap;}
@@ -2501,7 +2507,18 @@ function openStudentEditModal(studentId){
     <div class="muted" style="margin-bottom:8px">오늘 날짜를 기준으로, 아직 지나지 않은(오늘 포함 이후) 수업을 한 번에 모두 취소해요 (환불 등으로 남은 수업을 더 이상 듣지 않을 때). 이미 지난 수업은 상태(예정/완료/당취)와 상관없이 그대로 남고, 총 등록 횟수도 실제 진행된 횟수로 자동 조정돼요. 현재 취소 대상: <b>${scheduledCount}개</b></div>
     <button class="btn danger" id="cancelRemainingBtn" type="button" ${scheduledCount===0?'disabled':''}>잔여 수업 전체 취소</button>
     <div class="divider"></div>
-    <div class="muted" style="font-weight:700; margin-bottom:6px">회차 추가 (연장/보강 등)</div>
+    <div class="muted" style="font-weight:700; margin-bottom:6px">${editIsRecurring ? '회차 추가 (연장 등)' : '수업 추가 — 연장이면 과정 추가, 지금 과정에 1~2회 더하면 회차 추가'}</div>
+    ${editIsRecurring ? '' : `<div class="addkind">
+      <button type="button" class="ak" data-addkind="pkg"><b>📦 과정 추가 (연장)</b><small>새 과정으로 1회차부터 · 예: 4회 듣고 8회 연장 → 1/8~8/8</small></button>
+      <button type="button" class="ak" data-addkind="round"><b>➕ 회차 추가</b><small>지금 과정에 1~2회 더 붙이기 · 예: 면접 3회 + 2회 → 1/5~5/5</small></button>
+    </div>
+    <input type="checkbox" id="addRoundNewPkg" style="display:none">
+    <div id="pkgSplitBox" class="pkgsplit" style="display:none">
+      이미 회차 추가로 합쳐서 넣은 학생이면 (예: 4회 + 8회가 1/12~12/12로 붙어 있음) →
+      마지막 <input type="number" id="pkgSplitN" min="1" max="${Math.max(1,data.sessions.filter(x=>x.studentId===student.id && x.status!=='delayed_moved').length-1)}" value="8" style="width:56px">회를
+      <button type="button" class="btn secondary small" id="pkgSplitBtn">새 과정으로 나누기</button>
+    </div>`}
+    <div id="addRoundBody" style="${editIsRecurring ? '' : 'display:none'}">
     <div class="row">
       <div class="field">
         <label>추가 방식</label>
@@ -2511,7 +2528,6 @@ function openStudentEditModal(studentId){
         </select>
       </div>
     </div>
-    <label class="newpkg" style="${editIsRecurring ? 'display:none' : ''}"><input type="checkbox" id="addRoundNewPkg"> <b>연장 · 새 과정으로 1회차부터</b> <span class="muted">(예: 8회 듣고 8회 더 → 9/16이 아니라 1/8~8/8로 적혀요)</span></label>
     <div class="row" id="addRoundWeeklyFields" style="align-items:flex-end">
       <div class="field"><label>강사</label><select id="addRoundTeacherW">${teacherOptions(student.teacherId)}</select></div>
       <div class="field"><label>시작일</label><input type="date" id="addRoundStartW" value="${todayStr()}"></div>
@@ -2540,7 +2556,8 @@ function openStudentEditModal(studentId){
         <div class="field" style="justify-content:flex-end"><label>&nbsp;</label><button class="btn secondary" id="addRoundBtn" type="button">추가</button></div>
       </div>
     </div>
-    <div class="muted">${editIsRecurring ? '연기·뮤지컬 학생은 결제 표시가 결제주기에 맞춰 자동으로 붙어서, 따로 체크할 필요가 없어요. ' : ''}매주 반복은 기본으로 "결제 필요"에 체크돼있고(연장은 보통 결제가 필요하니까요), 특정 날짜 추가(보강 성격)는 기본으로 체크가 꺼져있어요. 필요에 따라 체크박스로 바꿔주세요. 특정 날짜 추가는 여러 회를 각각 다른 날짜로 한 번에 넣을 수 있어요 — "몇 회 추가?"에 숫자를 넣고 "입력칸 만들기"를 누르면 그만큼 입력칸이 생겨요.</div>
+    <div class="muted">${editIsRecurring ? '연기·뮤지컬 학생은 결제 표시가 결제주기에 맞춰 자동으로 붙어서, 따로 체크할 필요가 없어요. ' : ''}매주 반복은 기본으로 "결제 필요"에 체크돼있고(연장은 보통 결제가 필요하니까요), 특정 날짜 추가는 기본으로 체크가 꺼져있어요. 필요에 따라 체크박스로 바꿔주세요. 특정 날짜 추가는 여러 회를 각각 다른 날짜로 한 번에 넣을 수 있어요 — "몇 회 추가?"에 숫자를 넣고 "입력칸 만들기"를 누르면 그만큼 입력칸이 생겨요.</div>
+    </div>
     <div id="editStuWarn" class="warning-box"></div>
     <div class="row" style="justify-content:flex-end; margin-top:10px">
       <button class="btn secondary" id="mCancel">닫기</button>
@@ -2604,6 +2621,30 @@ function openStudentEditModal(studentId){
     };
   }
 
+  // 📦 과정 추가(연장) / ➕ 회차 추가(지금 과정에 더하기) 고르기
+  document.querySelectorAll('[data-addkind]').forEach(b=> b.onclick=()=>{
+    const pkg = b.dataset.addkind==='pkg';
+    document.querySelectorAll('[data-addkind]').forEach(x=> x.classList.toggle('on', x===b));
+    document.getElementById('addRoundNewPkg').checked = pkg;
+    document.getElementById('addRoundBody').style.display = 'block';
+    document.getElementById('pkgSplitBox').style.display = pkg ? 'block' : 'none';
+    const pf = document.getElementById('addRoundPayFlagW'); if(pf && pkg) pf.checked = true;
+    if(pkg){ document.getElementById('addRoundMode').value='weekly'; document.getElementById('addRoundMode').dispatchEvent(new Event('change')); }
+  });
+  const splitBtn = document.getElementById('pkgSplitBtn');
+  if(splitBtn) splitBtn.onclick = ()=>{
+    const all = data.sessions.filter(x=>x.studentId===student.id && x.status!=='delayed_moved');
+    const n = all.length, k = parseInt(document.getElementById('pkgSplitN').value,10);
+    if(!k || k<1 || k>=n){ alert(`1~${n-1} 사이로 써주세요.`); return; }
+    const pk = (Array.isArray(student.pkgs) && student.pkgs.length) ? student.pkgs.slice() : [n];
+    const lastN = pk[pk.length-1];
+    if(k >= lastN){ alert(`지금 마지막 과정이 ${lastN}회라서 ${k}회를 나눌 수 없어요.`); return; }
+    if(!confirm(`${student.name} 학생의 마지막 ${k}회를 새 과정으로 나눌까요?\n\n${pk.slice(0,-1).concat([lastN-k]).join('회 + ')}회 과정 + ${k}회 과정 → 회차가 1/${k}부터 다시 매겨져요.`)) return;
+    pk[pk.length-1] = lastN-k; pk.push(k); student.pkgs = pk;
+    renumberStudentRounds(student.id); saveData();
+    toast(`나눴어요: ${pk.join('회 + ')}회`);
+    openStudentEditModal(studentId);
+  };
   const addRoundModeSel = document.getElementById('addRoundMode');
   if(addRoundModeSel){
     addRoundModeSel.onchange = (e)=>{
@@ -3892,7 +3933,7 @@ function renderPlanner(root){
     <div class="panel"><h3>선택한 일정 <span class="muted">${PL.picked.length}개 / 희망 ${PL.count}회</span></h3>
       ${PL.picked.length?PL.picked.slice().sort((a,b)=>(a.date+hh2(a.hours[0])).localeCompare(b.date+hh2(b.hours[0]))).map((s,j)=>`<div class="plan-l"><span class="n">${j+1}회</span><span class="d">${fmtMD(s.date)} (${DAYN[weekdayOf(s.date)]})</span><span>${hoursKo(s.hours)}</span><span class="w">${escapeHtml(teacherName(s.who))}</span><button class="xbtn" data-unpick="${s.date}|${s.who}|${s.hours[0]}">✕</button></div>`).join('')
         :'<div class="muted">추천안에서 회차 앞 체크박스를 누르거나 [이 안 전부 쓰기]를 누르세요.</div>'}
-      <div class="row" style="margin-top:10px; gap:8px"><button class="btn" id="pReg" ${PL.picked.length?'':'disabled'}>학생 등록하기</button><button class="btn secondary" id="pCopy" ${PL.picked.length?'':'disabled'}>📋 카톡용 복사</button></div>
+      <div class="row" style="margin-top:10px; gap:8px"><button class="btn" id="pReg" ${PL.picked.length?'':'disabled'}>학생 등록하기</button><button class="btn secondary" id="pCopy" ${PL.picked.length?'':'disabled'}>📋 카톡용 복사</button><button class="btn secondary" id="pClear" ${PL.picked.length?'':'disabled'}>✕ 체크 전부 취소</button></div>
       ${PL.picked.length?`<pre class="kakao-prev">${escapeHtml(planKakaoText())}</pre>`:''}
     </div>
     ${PL.showAll?`<div class="panel"><h3>면접일 전까지 고른 선생님들 빈 시간 <span class="muted">· ${len}분 기준 · 눌러서 고르기</span></h3>
@@ -3926,6 +3967,7 @@ function renderPlanner(root){
   root.querySelectorAll('[data-use]').forEach(b=> b.onclick=()=>{ PL.picked=PL.result[+b.dataset.use].plan.map(s=>({...clean(s)})); refreshMix(); render(); });
   root.querySelectorAll('[data-chk]').forEach(c=> c.onchange=()=>{ const [i,j]=c.dataset.chk.split('|').map(Number); const s=clean(PL.result[i].plan[j]); const k=PL.picked.findIndex(x=>sameSlot(x,s)); if(c.checked&&k<0) addPick(s); if(!c.checked&&k>=0) PL.picked.splice(k,1); refreshMix(); render(); });
   root.querySelectorAll('[data-pick]').forEach(b=> b.onclick=()=>{ const [d,t,h]=b.dataset.pick.split('|'); const { len }=planLen(); const i=PL.picked.findIndex(p=>p.date===d&&p.who===t&&p.hours[0]===+h); if(i>=0) PL.picked.splice(i,1); else addPick({date:d,who:t,hours:len===100?[+h,+h+1]:[+h]}); refreshMix(); render(); });
+  const pClr=document.getElementById('pClear'); if(pClr) pClr.onclick=()=>{ PL.picked=[]; refreshMix(); render(); };
   root.querySelectorAll('[data-unpick]').forEach(b=> b.onclick=()=>{ const [d,t,h]=b.dataset.unpick.split('|'); PL.picked=PL.picked.filter(p=>!(p.date===d&&p.who===t&&p.hours[0]===+h)); refreshMix(); render(); });
   g('pReg').onclick=()=> openPlanRegister();
   g('pCopy').onclick=async ()=>{ const t=planKakaoText(); try{ await navigator.clipboard.writeText(t); toast('복사했어요. 카톡에 붙여넣으세요.'); }catch(e){ prompt('아래 내용을 복사하세요', t); } };
