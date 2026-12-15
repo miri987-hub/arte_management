@@ -3893,7 +3893,7 @@ function planKakaoText(){
   const ses = []; PL.picked.slice().sort((a,b)=>(a.date+hh2(a.hours[0])).localeCompare(b.date+hh2(b.hours[0]))).forEach(p=> p.hours.forEach(h=> ses.push({ date:p.date, h, who:p.who })));
   ses.sort((a,b)=>(a.date+hh2(a.h)).localeCompare(b.date+hh2(b.h)));
   const lines = []; let i = 0;
-  const md = d=>{ const p=parseYMD(d); return `${p.m}월 ${p.d}일`; };
+  const md = d=>{ const p=parseYMD(d); return `${p.m}월 ${p.d}일 ${DAYN[weekdayOf(d)]}`; };
   const shortH = h=>{ const f=Math.floor(h), n=f<=12?f:f-12; return `${n}시${h%1?' 30분':''}`; };
   while(i < ses.length){
     const a = ses[i], b = ses[i+1];
