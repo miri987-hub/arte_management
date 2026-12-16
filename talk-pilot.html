@@ -307,6 +307,8 @@
   .amtbox{display:flex; align-items:center; border:1px solid var(--line); border-radius:8px; overflow:hidden; background:#fff;}
   .amtbox input{border:0 !important; width:80px; text-align:right; font-weight:700; font-size:16px; padding:9px 4px 9px 10px; outline:none;}
   .amtbox span{color:#6B7280; font-size:15px; padding-right:10px;}
+  .amtbox select{border:0 !important; background:#F3F4F6; color:#374151; font-size:13.5px; padding:9px 6px; width:auto !important; outline:none;}
+  .amtbox input{width:110px;}
   .amtprev{font-size:12px; margin-top:3px; color:#15803D;}
   .linkbtn.del{color:#B91C1C;}
   .draftbar{background:#FFF7D6; border:1px solid #EBCB8B; border-radius:8px; padding:8px 10px; margin-bottom:10px; font-size:13px; display:flex; justify-content:space-between; align-items:center;}
@@ -321,7 +323,7 @@
   .pk-prev{font-size:12.5px; background:#F0FDF4; border-radius:8px; padding:6px 8px; margin-top:6px; line-height:1.6;}
   .add-r{display:flex; gap:6px; align-items:center; flex-wrap:wrap; padding:6px; background:#F0FDF4; border-radius:8px; margin-top:6px;}
   .rn{display:inline-block; font-size:11.5px; font-weight:700; color:#1E40AF; background:#DBEAFE; border-radius:5px; padding:0 5px; margin-left:3px;}
-  input.tin{width:84px; text-align:center; font-weight:700;} input.tin.bad{border-color:#DC2626 !important; background:#FEF2F2;}
+  input.tin{width:132px; min-width:132px; text-align:left; font-weight:700;} input.tin.bad{border-color:#DC2626 !important; background:#FEF2F2;}
   .chg{background:#F8FAFC; border:1px solid #E2E8F0; border-radius:10px; padding:10px 12px; margin:-2px 0 12px;}
   .chg-h{font-weight:800; font-size:13.5px; margin-bottom:6px;}
   .chg-r{border-top:1px dashed #E2E8F0; padding:6px 0;} .chg-r:first-of-type{border-top:0;} .chg-r label{cursor:pointer;}
@@ -710,6 +712,8 @@ function payNum(c){
   const m=t.match(/^([\d.]+)만/); if(m) return Math.round(parseFloat(m[1])*10000);
   const n=parseInt(t.replace(/[^\d]/g,''),10); return isNaN(n)?0:n;
 }
+ // 결제 금액: 기본은 만원 단위, '원 (그대로)'를 고르면 10원 단위까지
+function amtWon(){ const el=document.getElementById('fAmtM'), u=document.getElementById('fAmtU'); const n=parseFloat(String(el?el.value:'').replace(/[,\s원]/g,''))||0; return Math.round(n * (u?+u.value:10000)); }
 const won = n=> (n||0).toLocaleString('ko-KR');
 const depPayOf = c=> c.depPay || (c.depReceipt==='O' ? '현금영수증 O' : c.depReceipt==='X' ? '현금영수증 X' : '');
 // 예약금을 카드로 냈거나 현금영수증을 해준 사람만 매출에 예약금을 더해요
@@ -1216,7 +1220,8 @@ function parseT(v){
   if(H<7 || H>22 || (M!==0 && M!==30)) return null;
   return H + (M===30 ? .5 : 0);
 }
-const tIn = (attrs, h)=> `<input class="tin" inputmode="numeric" placeholder="17:30" ${attrs} value="${h!=null?hh(h):''}">`;
+// 시간 칸: 예전 스케줄 매니저처럼 오전/오후 · 시 : 분 (':'는 지워지지 않아요) · 30분 단위
+const tIn = (attrs, h)=> `<input type="time" step="1800" min="07:00" max="22:30" class="tin" ${attrs} value="${h!=null?hh(h):''}">`;
 
 const skipWhy = e=> /^학원 휴원일 \((.*)\)$/.test(e) ? e.replace(/^학원 휴원일 \((.*)\)$/,'$1 휴원') : /^쉬는시간\/불가시간 \((.*)\)$/.test(e) ? (e.replace(/^쉬는시간\/불가시간 \((.*)\)$/,'$1')||'쉬는시간') : e.startsWith('같은 시간') ? '다른 수업' : e.includes('근무시간') ? '근무 없음' : '다른 회차';
 // 예약 가능 여부: 근무시간 안 + 다른 수업 없음 + 쉬는시간 아님
@@ -1300,7 +1305,7 @@ function openComposer(edit, source){
       modeHtml = `<div class="three">
           <div class="field"><label>담당 강사</label><select id="wT">${tOpts(st.teacher)}</select></div>
           <div class="field"><label>시작일</label><input type="date" id="wS" value="${st.start}"></div>
-          <div class="field"><label>시간 <span class="muted" style="font-weight:400">직접 입력 · 17, 1730, 5시반</span></label>${tIn('id="wH"', st.hour)}</div></div>
+          <div class="field"><label>시간 <span class="muted" style="font-weight:400">오전/오후 · 30분 단위</span></label>${tIn('id="wH"', st.hour)}</div></div>
         ${freeChips(st.teacher, st.start, 'wpick')}
         <div class="hint">시작일의 요일로 매주 반복돼요.</div>`;
     } else if(st.mode==='segments'){
@@ -1362,10 +1367,10 @@ function openComposer(edit, source){
     if(rv('fRc')) st.rc = rv('fRc');
     if(rv('bGender')) st.gender = rv('bGender');
     if(rv('bCycle')) st.cycle = +rv('bCycle');
-    const tv = (el, old)=>{ const v=parseT(el.value); if(v==null && el.value.trim()) { el.classList.add('bad'); toast('시간은 17, 1730, 17:30, 5시반처럼 30분 단위로 써주세요.'); return old; } el.classList.remove('bad'); return v==null?old:v; };
+    const tv = (el, old)=>{ const v=parseT(el.value); if(v==null && el.value.trim()) { el.classList.add('bad'); toast('시간은 30분 단위(00분 또는 30분)로 골라주세요.'); return old; } el.classList.remove('bad'); return v==null?old:v; };
     if(g('wT')){ st.teacher=g('wT').value; st.start=g('wS').value||st.start; st.hour=tv(g('wH'), st.hour); }
-    sh.querySelectorAll('[data-sg]').forEach(el=>{ const sg=st.segs[+el.dataset.sg]; const k=el.dataset.k; sg[k] = k==='hour' ? tv(el, sg.hour) : k==='count' ? +el.value : el.value; });
-    sh.querySelectorAll('[data-mi]').forEach(el=>{ const m=st.manual[+el.dataset.mi]; const k=el.dataset.k; m[k] = k==='hour' ? tv(el, m.hour) : el.value; });
+    sh.querySelectorAll('[data-sg]').forEach(el=>{ const sg=st.segs[+el.dataset.sg]; if(!sg) return; const k=el.dataset.k; sg[k] = k==='hour' ? tv(el, sg.hour) : k==='count' ? +el.value : el.value; });
+    sh.querySelectorAll('[data-mi]').forEach(el=>{ const m=st.manual[+el.dataset.mi]; if(!m) return; const k=el.dataset.k; m[k] = k==='hour' ? tv(el, m.hour) : el.value; });
     st.detail = st.detail || {};
     sh.querySelectorAll('[data-d]').forEach(el=> st.detail[el.dataset.d] = el.value);
   }
@@ -1383,7 +1388,7 @@ function openComposer(edit, source){
       <div class="two"><div class="field"><label>학생</label><input id="fStudent" list="stuList" autocomplete="off" placeholder="이름 일부를 치면 목록이 나와요" value="${esc(c?c.student:(pf?pf.student:''))}"><datalist id="stuList">${stuOptions()}</datalist></div>
         <div class="field"><label>결제일</label><input id="fDate" value="${esc(c?c.date:`${new Date().getMonth()+1}.${new Date().getDate()}`)}"></div></div>
       <div class="field"><label>구분</label>${radio('fKind',['신규','기존'], c?c.kind:(pf?pf.kind:'신규'))}</div>
-      <div class="two"><div class="field"><label>금액 (만원 단위)</label><div class="amtbox"><input id="fAmtM" inputmode="decimal" value="${c&&payNum(c)?payNum(c)/10000:''}" placeholder="33"><span>0,000원</span></div><div class="muted amtprev" id="amtPrev"></div></div>
+      <div class="two"><div class="field"><label>금액</label><div class="amtbox"><input id="fAmtM" inputmode="decimal" value="${c&&payNum(c)?(payNum(c)%10000?payNum(c):payNum(c)/10000):''}" placeholder="33"><select id="fAmtU" title="단위"><option value="10000" ${c&&payNum(c)%10000?'':'selected'}>0,000원 (만원)</option><option value="1" ${c&&payNum(c)%10000?'selected':''}>원 (그대로)</option></select></div><div class="muted amtprev" id="amtPrev"></div></div>
         <div class="field"><label>수업/횟수</label><input id="fCourse" value="${esc(c?c.course:(pf?pf.course:''))}" placeholder="면접5회"></div></div>
       <div class="field"><label>금액 구분</label>${radio('fAmtType',['전액','차액','예약금'], c?c.amountType:'전액')}</div>
       <div class="field"><label>결제수단</label>${radio('fMethod',['카드','앱카드','제로페이','이체','현금','분할'], c?c.method:'카드')}</div>
@@ -1500,11 +1505,13 @@ function openComposer(edit, source){
       if(sp&&m) sp.style.display=m.value==='분할'?'':'none'; };
     sh.querySelectorAll('[name=fMethod]').forEach(r=> r.onchange=syncRc); syncRc();
     const am=document.getElementById('fAmtM'), ap=document.getElementById('amtPrev');
-    const syncAmt=()=>{ if(!am||!ap) return; const v=Math.round((parseFloat(am.value)||0)*10000); const dp=sh.querySelector('[name=fDepAmt]:checked'), dpay=sh.querySelector('[name=fDepPay]:checked'), ret=document.getElementById('fDepRet');
+    const syncAmt=()=>{ if(!am||!ap) return; const v=amtWon(); const dp=sh.querySelector('[name=fDepAmt]:checked'), dpay=sh.querySelector('[name=fDepPay]:checked'), ret=document.getElementById('fDepRet');
       const dAmt=dp?({'5만원':50000,'10만원':100000})[dp.value]||0:0, isRet=!!(ret&&ret.checked&&dAmt), plus=(dAmt && !isRet && dpay && (dpay.value==='카드'||dpay.value==='현금영수증 O'))?dAmt:0;
       ap.textContent = v ? `= ${won(v)}원${plus?` · 엑셀에는 ${won(v+plus)}원 (예약금 ${won(plus)} 포함)`:''}${isRet?' · 예약금 반환 → 엑셀에는 이 금액만':''}` : '';
       const f=document.getElementById('depPayField'); if(f) f.style.display = (dAmt && !isRet) ? '' : 'none';
       const g=document.getElementById('depRetField'); if(g) g.style.display = dAmt ? '' : 'none'; };
+    const au=document.getElementById('fAmtU');
+    if(au) au.onchange=()=>{ const n=parseFloat(String(am.value).replace(/[,\s원]/g,'')); if(n){ am.value = au.value==='1' ? Math.round(n*10000) : Math.round(n/10000*1000)/1000; } syncAmt(); };
     if(am){ am.oninput=syncAmt; sh.querySelectorAll('[name=fDepAmt],[name=fDepPay],#fDepRet').forEach(r=> r.onchange=syncAmt); syncAmt(); }
     document.getElementById('fCancel').onclick=()=>{ if(type==='book' && !c){ grab(); saveDraft(); } bd.classList.remove('show'); };
     if(type==='info' && !c) bindChg();
@@ -1522,7 +1529,8 @@ function openComposer(edit, source){
     sh.querySelectorAll('[data-sg],[data-mi]').forEach(el=> el.onchange=pv);
     sh.querySelectorAll('.wpick').forEach(b=> b.onclick=()=>{ document.getElementById('wH').value=hh(+b.dataset.h); pv(); });
     const sa=document.getElementById('sgAdd'); if(sa) sa.onclick=()=>{ grab(); st.segs.push({t:defT,start:TODAY,hour:11,count:1}); redraw(); };
-    sh.querySelectorAll('[data-sgdel]').forEach(b=> b.onclick=()=>{ grab(); st.segs.splice(+b.dataset.sgdel,1); redraw(); });
+    // ✕: 입력값을 먼저 읽고 → 줄 삭제 → 다시 그리기 (다시 읽지 않아요: 줄 수가 달라져서 멈췄던 문제)
+    sh.querySelectorAll('[data-sgdel]').forEach(b=> b.onclick=()=>{ grab(); st.segs.splice(+b.dataset.sgdel,1); if(!st.segs.length) st.segs.push({t:defT,start:TODAY,hour:11,count:1}); saveDraft(); const y=sh.scrollTop; draw(); sh.scrollTop=y; });
     const mk=document.getElementById('mkRows'); if(mk) mk.onclick=()=>{ grab(); st.manual=[]; for(let i=0;i<st.total;i++) st.manual.push({t:defT,date:addDays(TODAY,i*7),hour:11}); redraw(); };
     document.getElementById('dtToggle').onclick=()=>{ grab(); st.showDetail=!st.showDetail; redraw(); };
   }
@@ -1536,7 +1544,7 @@ function openComposer(edit, source){
     if(c){
       if(!confirm('이 내용으로 수정할까요?')) return;
       if(type==='book'){ c.deposit=rv('fDep'); c.receipt=rv('fRc'); c.note=val('fNote'); }
-      else if(type==='pay'){ const m=rv('fMethod'); Object.assign(c,{ student:val('fStudent'), date:val('fDate'), kind:rv('fKind'), amountNum:Math.round((parseFloat(val('fAmtM'))||0)*10000), amount:won(Math.round((parseFloat(val('fAmtM'))||0)*10000)), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, depRet: !!((rv('fDepAmt')&&rv('fDepAmt')!=='없음') && document.getElementById('fDepRet') && document.getElementById('fDepRet').checked), amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) }); }
+      else if(type==='pay'){ const m=rv('fMethod'); Object.assign(c,{ student:val('fStudent'), date:val('fDate'), kind:rv('fKind'), amountNum:amtWon(), amount:won(amtWon()), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, depRet: !!((rv('fDepAmt')&&rv('fDepAmt')!=='없음') && document.getElementById('fDepRet') && document.getElementById('fDepRet').checked), amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) }); }
       else Object.assign(c,{ tag:rv('fTag'), student:val('fStudent')||null, text:val('fText'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) });
       (c.edits=c.edits||[]).push({at:'방금',text:`${PEOPLE[viewer]} 수정`});
       c.confirms={}; c.confirms[viewer]=true;
@@ -1547,8 +1555,8 @@ function openComposer(edit, source){
     const base={ id:'n'+Date.now(), branch:curBranch(), author:viewer, comments:[], at:nowAt(), type, teachers:ts, student:val('fStudent')||null, confirms:{[viewer]:true} };
     if(type==='pay'){
       if(!base.student) return toast('학생 이름을 입력해주세요.');
-      if(!(parseFloat(val('fAmtM'))>0)) return toast('금액을 입력해주세요. (만원 단위 숫자만, 예: 33)');
-      const m=rv('fMethod'); Object.assign(base,{ date:val('fDate'), kind:rv('fKind'), amountNum:Math.round((parseFloat(val('fAmtM'))||0)*10000), amount:won(Math.round((parseFloat(val('fAmtM'))||0)*10000)), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, depRet: !!((rv('fDepAmt')&&rv('fDepAmt')!=='없음') && document.getElementById('fDepRet') && document.getElementById('fDepRet').checked), amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote') });
+      if(!(amtWon()>0)) return toast('금액을 입력해주세요. (만원 단위면 33, 원 단위면 332150처럼)');
+      const m=rv('fMethod'); Object.assign(base,{ date:val('fDate'), kind:rv('fKind'), amountNum:amtWon(), amount:won(amtWon()), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, depRet: !!((rv('fDepAmt')&&rv('fDepAmt')!=='없음') && document.getElementById('fDepRet') && document.getElementById('fDepRet').checked), amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote') });
     } else {
       readChg();
       const items = chgStu ? chgSessions(chgStu.id).filter(x=>(chgSel[x.id]||{}).on).map(x=>{ const o=chgSel[x.id]; const act=o.act||(rv('fTag')==='취소'?'cancel':'move');
