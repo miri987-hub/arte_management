@@ -301,6 +301,25 @@
   .av-row{display:flex; gap:8px; align-items:flex-start; padding:2px 0;} .av-t{min-width:52px; font-weight:700; font-size:13px; padding-top:3px;}
   .hb{border:1px solid #CFE3D5; background:#EEF6F0; color:var(--green); border-radius:999px; padding:3px 10px; margin:2px 4px 2px 0; font-family:inherit; font-weight:700; font-size:12.5px; cursor:pointer;}
   .hb.on{background:var(--navy); color:#fff; border-color:var(--navy);}
+  .grid-panel .hb, .legend .hb{background:#fff; color:#111827; border:1.5px solid #9CA3AF;}
+  .grid-panel .hb.rec, .legend .hb.rec{border:2px solid #16A34A; background:#F0FDF4; color:#166534;}
+  .grid-panel .hb.on, .legend .hb.on{background:#DB2777; color:#fff; border-color:#DB2777;}
+  .hb i{font-style:normal; display:inline-block; min-width:16px; height:16px; line-height:16px; border-radius:8px; background:#111827; color:#fff; font-size:10.5px; margin-right:4px; text-align:center;}
+  .hb.rec i{background:#16A34A; color:#fff;}
+  .grid-panel .hb.on i, .legend .hb.on i{background:#fff; color:#BE185D;}
+  .hb .adjb{font-size:10px; background:#FEF3C7; color:#92400E; border-radius:4px; padding:0 4px; margin-left:4px; font-weight:800;}
+  .hb.on .adjb{background:#fff; color:#92400E;}
+  .legend{display:flex; gap:6px; flex-wrap:wrap; margin:4px 0 6px;} .legend .hb{cursor:default;}
+  .plan-tabs{display:flex; gap:6px; flex-wrap:wrap; margin-bottom:4px;}
+  .ptab{border:1.5px solid var(--line); background:#fff; border-radius:10px; padding:6px 10px; text-align:left; cursor:pointer; font-family:inherit; font-size:13px; max-width:340px;}
+  .ptab small{display:block; color:#6B7280; font-size:11.5px; margin-top:1px;}
+  .ptab.on{border-color:#111827; background:#F3F4F6;}
+  .av-day.has-rec{background:#FAFAFA;}
+  .pl-wrap{display:grid; grid-template-columns:minmax(0,1fr) 380px; gap:14px; align-items:start;}
+  .pl-wrap .sel-panel{position:sticky; top:10px;}
+  .pl-wrap > .panel{margin-top:0;}
+  @media (max-width:980px){ .pl-wrap{grid-template-columns:1fr;} .pl-wrap .sel-panel{position:static; order:-1;} }
+  .eve{font-size:11px; background:#FEF3C7; color:#92400E; border-radius:6px; padding:1px 6px; margin-left:4px;}
   .rbd{position:fixed; inset:0; background:rgba(20,20,20,.45); display:none; align-items:flex-start; justify-content:center; z-index:60; padding:20px 10px; overflow:auto;}
   .rbd.show{display:flex;}
   .rsheet{background:#fff; border-radius:12px; padding:18px; width:100%; max-width:560px;}
@@ -3839,7 +3858,10 @@ function canStart(t,date,h,len){ if(!inPlanRange(date,h) || slotStatus(t,date,h)
 // 시작 후보: 그 선생님 그날 근무칸 그대로 (12:30·13:30처럼 30분 시작도 포함)
 function openStarts(t,date,len){ const R=dayRange(date); if(!R) return []; const w=workRangeOn(t,date); if(!w) return [];
   const cands=[...new Set(w.hours)].filter(h=>h>=R[0] && h<R[1]).sort((a,b)=>a-b); return cands.filter(h=>canStart(t,date,h,len)); }
-function adjScore(t,date,h,len){ const span=len===100?2:1; return (hourBooked(t,date,h-1)?1:0)+(hourBooked(t,date,h+span)?1:0); }
+// 앞뒤붙임: 그 선생님 기존 수업이 '바로 앞(1시간 전 시작)' 또는 '바로 뒤(수업 끝나고 바로 시작)'에 있을 때만
+//  예) 2·3·7·9시 수업 → 4시(3시 뒤)·6시(7시 앞)·8시(7시 뒤·9시 앞)만 붙임
+function bookedAt(t,date,x){ const l = ix().booked.get(t+'|'+date); return !!l && l.some(y=> Math.abs(y-x)<0.01); }
+function adjScore(t,date,h,len){ const span=len===100?2:1; return (bookedAt(t,date,h-1)?1:0)+(bookedAt(t,date,h+span)?1:0); }
 function teacherDays(t,len,lo,hi){ return planDates().filter(d=>(!lo||d>=lo)&&(!hi||d<hi)&&openStarts(t,d,len).length); }
 function spread(list,k){ if(k<=0) return []; if(k>=list.length) return list.slice(); const out=[]; for(let i=0;i<k;i++){ const idx=k===1?list.length-1:Math.round(i*(list.length-1)/(k-1)); if(!out.includes(list[idx])) out.push(list[idx]); } for(let i=list.length-1;out.length<k&&i>=0;i--) if(!out.includes(list[i])) out.push(list[i]); return out.sort(); }
 function chooseHours(t,dates,len){
@@ -3885,8 +3907,9 @@ function bestEffortPlan(ids,len,locked){
   plan.sort((a,b)=>(a.date+hh2(a.hours[0])).localeCompare(b.date+hh2(b.hours[0])));
   return plan;
   };
-  const noEve = U0.filter(d=>d!==eve);
-  const plan = build(noEve.length >= need ? noEve : U0);
+  // 전날 없이 짜보고(다른 날 이어서 100분 포함) 희망 횟수가 차면 그걸로. 그래도 모자랄 때만 전날 넣기
+  let plan = build(U0.filter(d=>d!==eve));
+  if(plan.length < PL.count && U0.includes(eve)){ const p2 = build(U0); if(p2.length > plan.length) plan = p2; }
   return plan.length?plan:null;
 }
 // 내가 고를 때 규칙 적용: 같은 날 다른 선생님 → 새로 고른 선생님으로 바꿈 / 같은 날 2회는 바로 이어서만
@@ -3911,7 +3934,8 @@ function addPick(s){
 function refreshMix(){
   if(!PL.result) return;
   const { len }=planLen(); const ids=PL.tids.filter(id=>activeTeachers().some(t=>t.id===id));
-  const mix = PL.picked.length ? bestEffortPlan(ids,len,PL.picked) : null;
+  // 한 화면(시간표)으로 합친 뒤로는 '내 선택 + 나머지' 안을 따로 만들지 않아요 — 누를 때마다 추천이 바뀌어 헷갈려서
+  const mix = null;
   PL.result = PL.result.filter(r=>!r.mix);
   if(mix) PL.result.unshift({ mix:true, title:'내 선택 + 나머지 자동으로 채운 안', sub: mix.length<PL.count?`빈 시간이 부족해 ${mix.length}회까지만 잡혀요 (희망 ${PL.count}회)`:'내가 고른 회차는 그대로 두고 나머지를 채웠어요', plan:mix });
 }
@@ -3960,21 +3984,38 @@ function renderPlanner(root){
       <div class="field"><label>맡길 선생님 (여러 명 가능)</label><div class="tpick">${bT.map(t=>`<button type="button" class="${PL.tids.includes(t.id)?'on':''}" data-tp="${t.id}">${escapeHtml(t.name)}</button>`).join('')}</div></div>
       ${noRules.length?`<div class="warnline">⚠ ${noRules.map(t=>escapeHtml(t.name)).join(', ')} 선생님은 근무시간이 아직 없어서 빈 시간이 안 나와요. 가능시간 탭에서 먼저 넣어주세요.</div>`:''}
       ${note?`<div class="warnline">⚠ ${note}</div>`:''}
-      <div class="row"><button class="btn" id="pRun">추천 일정 짜기</button><button class="btn secondary" id="pAll">${PL.showAll?'전체 빈 시간 닫기':'고른 선생님들 빈 시간 전체 보기'}</button></div>
+      <div class="row"><button class="btn" id="pRun">추천 일정 짜기</button><span class="muted" style="align-self:center; font-size:12.5px">아래 시간표에 고른 선생님들 빈 시간이 전부 나오고, 추천 시간은 초록 테두리와 번호로, 내가 고른 시간은 분홍색으로 표시돼요</span></div>
     </div>
-    ${plans.length?`<div class="rulebox">추천 규칙 · ① 한 선생님이 혼자 다 되면 섞지 않아요 ② 안 되면 최대한 많이 채우고, 가능하면 한 분씩 이어서 · 하루는 한 선생님만(같은 날 2회는 바로 이어서 100분) ③ 그 선생님 기존 수업 바로 앞뒤 시간을 먼저 써요</div>
-    <div class="plans">${plans.map((p,i)=>`<div class="plan ${p.plan?'':'bad'}"><div class="plan-h"><div><b>${p.title}</b>${p.sub?`<div class="muted">${p.sub}</div>`:''}</div>${p.plan?`<button class="btn small" data-use="${i}">이 안 전부 쓰기</button>`:''}</div>
-      ${p.plan?p.plan.map((s,j)=>{ const clash=PL.picked.find(x=>x.date===s.date && x.who!==s.who); return `<div class="plan-l chk-l ${clash?'clash':''}"><input type="checkbox" class="pchk" data-chk="${i}|${j}" ${PL.picked.some(x=>sameSlot(x,s))?'checked':''}><span class="n">${j+1}회</span><span class="d">${fmtMD(s.date)} (${DAYN[weekdayOf(s.date)]})</span><span>${hoursKo(s.hours)}${s.hours.length>1?' <span class="yk2">100분</span>':''}${s.adj?' <span class="adj">앞뒤 붙임</span>':''}${s.sameDay?' <span class="adj warn">같은 날 이어서 100분</span>':''}${s.mine?' <span class="adj mine">내가 고름</span>':''}${clash?` <span class="adj">이 날은 ${escapeHtml(teacherName(clash.who))} 선택됨</span>`:''}</span><span class="w">${escapeHtml(teacherName(s.who))}</span></div>`; }).join('')
-        :`<div class="muted">고른 선생님들로는 빈 시간이 부족해요.</div>`}</div>`).join('')}</div>`:''}
-    <div class="panel"><h3>선택한 일정 <span class="muted">${PL.picked.length}개 / 희망 ${PL.count}회</span></h3>
+    <div class="pl-wrap">
+    ${PL.tids.length?(()=>{
+      const pi = Math.min(PL.planIdx||0, Math.max(0,plans.length-1)); const cur = plans[pi] && plans[pi].plan ? plans[pi].plan : [];
+      const recOf=(d,t,h)=> cur.find(x=>x.date===d && x.who===t && (x.hours[0]===h)) ;
+      const recN=(d,t,h)=>{ const sorted=cur.slice(); const k=sorted.findIndex(x=>x.date===d&&x.who===t&&x.hours[0]===h); return k+1; };
+      const pickedSorted = PL.picked.slice().sort((a,b)=>(a.date+hh2(a.hours[0])).localeCompare(b.date+hh2(b.hours[0])));
+      const pickN=(d,t,h)=> pickedSorted.findIndex(x=>x.date===d&&x.who===t&&x.hours[0]===h)+1;
+      const tl = bT.filter(t=>PL.tids.includes(t.id));
+      const days = planDates().map(d=>{ const rows=tl.map(t=>{ const hs=openStarts(t.id,d,len); if(!hs.length) return '';
+          return `<div class="av-row"><span class="av-t">${escapeHtml(t.name)}</span><span>${hs.map(h=>{ const r=recOf(d,t.id,h), pn=pickN(d,t.id,h); const lab=(h%1?hh2(h):h+'시')+(len===100?'+'+(()=>{const e=pairEnd(t.id,d,h); return e==null?'':(e%1?hh2(e):e+'시');})():'');
+            const adj = adjScore(t.id,d,h,len)>0;
+            return `<button class="hb ${pn?'on':''} ${r?'rec':''}" data-pick="${d}|${t.id}|${h}" title="${r?'추천 '+recN(d,t.id,h)+'회':''}${adj?' · 기존 수업 앞뒤에 붙어요':''}">${pn?`<i>${pn}</i>`:r?`<i class="r">${recN(d,t.id,h)}</i>`:''}${lab}${adj?'<b class="adjb">붙임</b>':''}</button>`; }).join('')}</span></div>`; }).join('');
+        if(!rows) return ''; const eve = d===addDays(PL.exam,-1);
+        return `<div class="av-day ${cur.some(x=>x.date===d)?'has-rec':''}"><div class="av-d">${fmtMD(d)} (${DAYN[weekdayOf(d)]})${eve?' <span class="eve">면접 전날</span>':''}</div>${rows}</div>`; }).join('');
+      return `<div class="panel grid-panel">
+        <h3>면접일(${fmtMD(PL.exam)}) 전까지 빈 시간 <span class="muted">· ${len}분 기준 · 눌러서 고르기/빼기</span></h3>
+        ${plans.length?`<div class="plan-tabs">${plans.map((p,i)=>`<button class="ptab ${i===pi?'on':''}" data-ptab="${i}" ${p.plan?'':'disabled'}><b>${escapeHtml(p.title)}</b><small>${p.plan?p.plan.length+'회':'없음'}${p.sub?' · '+escapeHtml(p.sub):''}</small></button>`).join('')}</div>
+          ${cur.length?`<div class="row" style="gap:8px; margin:6px 0 4px"><button class="btn small" data-use="${pi}">이 추천안 전부 쓰기</button><span class="muted" style="align-self:center; font-size:12px">하루는 한 선생님만 · 같은 날 2회는 이어서(1시간 또는 1시간 30분 뒤) · 기존 수업 바로 앞뒤 시간 먼저 · 면접 전날은 모자랄 때만</span></div>`:''}`
+          : `<div class="muted" style="margin-bottom:6px">[추천 일정 짜기]를 누르면 추천 시간에 연두색 테두리와 번호가 붙어요. 그냥 시간을 눌러서 골라도 돼요.</div>`}
+        <div class="legend"><span class="hb">빈 시간</span><span class="hb rec"><i class="r">1</i>추천</span><span class="hb on"><i>1</i>고른 시간</span><span class="hb">4시<b class="adjb">붙임</b></span><span class="muted" style="font-size:12px; align-self:center">붙임 = 그 선생님 기존 수업 바로 앞이나 뒤</span></div>
+        ${days||'<div class="empty">조건에 맞는 빈 시간이 없어요.</div>'}
+      </div>`; })():''}
+    <div class="panel sel-panel"><h3>선택한 일정 <span class="muted">${PL.picked.length}개 / 희망 ${PL.count}회</span></h3>
       ${PL.picked.length?PL.picked.slice().sort((a,b)=>(a.date+hh2(a.hours[0])).localeCompare(b.date+hh2(b.hours[0]))).map((s,j)=>`<div class="plan-l"><span class="n">${j+1}회</span><span class="d">${fmtMD(s.date)} (${DAYN[weekdayOf(s.date)]})</span><span>${hoursKo(s.hours)}</span><span class="w">${escapeHtml(teacherName(s.who))}</span><button class="xbtn" data-unpick="${s.date}|${s.who}|${s.hours[0]}">✕</button></div>`).join('')
         :'<div class="muted">추천안에서 회차 앞 체크박스를 누르거나 [이 안 전부 쓰기]를 누르세요.</div>'}
       <div class="row" style="margin-top:10px; gap:8px"><button class="btn" id="pReg" ${PL.picked.length?'':'disabled'}>학생 등록하기</button><button class="btn secondary" id="pCopy" ${PL.picked.length?'':'disabled'}>📋 카톡용 복사</button><button class="btn secondary" id="pClear" ${PL.picked.length?'':'disabled'}>✕ 체크 전부 취소</button></div>
       ${PL.picked.length?`<pre class="kakao-prev">${escapeHtml(planKakaoText())}</pre>`:''}
     </div>
-    ${PL.showAll?`<div class="panel"><h3>면접일 전까지 고른 선생님들 빈 시간 <span class="muted">· ${len}분 기준 · 눌러서 고르기</span></h3>
-      ${planDates().map(d=>{ const rows=bT.filter(t=>PL.tids.includes(t.id)).map(t=>{ const hs=openStarts(t.id,d,len); return hs.length?`<div class="av-row"><span class="av-t">${escapeHtml(t.name)}</span><span>${hs.map(h=>`<button class="hb ${PL.picked.some(p=>p.date===d&&p.who===t.id&&p.hours[0]===h)?'on':''}" data-pick="${d}|${t.id}|${h}">${h%1?hh2(h):h+'시'}</button>`).join('')}</span></div>`:''; }).join('');
-        return rows?`<div class="av-day"><div class="av-d">${fmtMD(d)} (${DAYN[weekdayOf(d)]})</div>${rows}</div>`:''; }).join('')||'<div class="empty">조건에 맞는 빈 시간이 없어요.</div>'}</div>`:''}`;
+    </div>
+`;
   const g=id=>document.getElementById(id);
   g('pWant').value=PL.want; g('pLen').value=PL.len;
   const sync=()=>{ PL.student=g('pStu').value; PL.want=g('pWant').value; PL.len=g('pLen').value; PL.exam=g('pExam').value||PL.exam; PL.from=g('pFrom').value||PL.from; PL.count=Math.max(1,+g('pCount').value||1); if(PL.dayMode!=='each'){ PL.startH=+g('pSH').value; PL.endH=+g('pEH').value; PL.days=[...document.querySelectorAll('.pDay:checked')].map(c=>+c.value); }
@@ -3998,9 +4039,9 @@ function renderPlanner(root){
       if(be) res.push({ title:[...new Set(be.map(p=>p.who))].map(teacherName).join(' → ')+' 선생님', sub: be.length<PL.count?`빈 시간이 부족해 ${be.length}회까지만 잡혀요 (희망 ${PL.count}회)`:'최대한 많이 · 가능하면 한 분씩 이어서', plan:be });
       solo.forEach(x=> res.push({ title:`${x.t.name} 선생님 (혼자 ${x.plan.length}회까지)`, sub: pairN(x.plan) ? '같은 날 이어서 100분 포함 · 체크해서 섞어 쓸 수 있어요' : '체크해서 섞어 쓸 수 있어요', plan:x.plan }));
     }
-    PL.result = res.length?res:[{title:'빈 시간이 없어요',sub:'',plan:null}]; refreshMix(); render();
+    PL.result = res.length?res:[{title:'빈 시간이 없어요',sub:'',plan:null}]; PL.planIdx=0; refreshMix(); render();
   };
-  g('pAll').onclick=()=>{ sync(); PL.showAll=!PL.showAll; render(); };
+  root.querySelectorAll('[data-ptab]').forEach(b=> b.onclick=()=>{ PL.planIdx=+b.dataset.ptab; render(); });
   const clean = x=>{ const { mine, ...rest } = x; return rest; };
   root.querySelectorAll('[data-use]').forEach(b=> b.onclick=()=>{ PL.picked=PL.result[+b.dataset.use].plan.map(s=>({...clean(s)})); refreshMix(); render(); });
   root.querySelectorAll('[data-chk]').forEach(c=> c.onchange=()=>{ const [i,j]=c.dataset.chk.split('|').map(Number); const s=clean(PL.result[i].plan[j]); const k=PL.picked.findIndex(x=>sameSlot(x,s)); if(c.checked&&k<0) addPick(s); if(!c.checked&&k>=0) PL.picked.splice(k,1); refreshMix(); render(); });
