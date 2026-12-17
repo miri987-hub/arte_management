@@ -1543,12 +1543,13 @@ function openComposer(edit, source){
     if(editingBook) return saveBook();
     if(c){
       if(!confirm('이 내용으로 수정할까요?')) return;
+      const oldTeachers = (c.teachers||[]).slice();
       if(type==='book'){ c.deposit=rv('fDep'); c.receipt=rv('fRc'); c.note=val('fNote'); }
       else if(type==='pay'){ const m=rv('fMethod'); Object.assign(c,{ student:val('fStudent'), date:val('fDate'), kind:rv('fKind'), amountNum:amtWon(), amount:won(amtWon()), depAmt:({'5만원':50000,'10만원':100000})[rv('fDepAmt')]||0, depPay:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?rv('fDepPay'):'', depReceipt:(rv('fDepAmt')&&rv('fDepAmt')!=='없음')?(rv('fDepPay')==='현금영수증 O'?'O':rv('fDepPay')==='카드'?'카드':'X'):null, depRet: !!((rv('fDepAmt')&&rv('fDepAmt')!=='없음') && document.getElementById('fDepRet') && document.getElementById('fDepRet').checked), amountType:rv('fAmtType'), course:val('fCourse'), method:m, receipt:['이체','현금','분할'].includes(m)?rv('fRcP'):null, split: m==='분할'?val('fSplit'):null, noCopy: isAdmin() ? !!(document.getElementById('fNoCopy')&&document.getElementById('fNoCopy').checked) : (c?c.noCopy:false), note:val('fNote'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) }); }
       else Object.assign(c,{ tag:rv('fTag'), student:val('fStudent')||null, text:val('fText'), teachers:[...sh.querySelectorAll('.fT:checked')].map(x=>x.value) });
       (c.edits=c.edits||[]).push({at:'방금',text:`${PEOPLE[viewer]} 수정`});
       c.confirms={}; c.confirms[viewer]=true;
-      bd.classList.remove('show'); toast('수정했어요. 담당 강사에게 다시 알림이 가요.'); render(); notifyCard(c,'edit'); return;
+      bd.classList.remove('show'); toast('수정했어요. 담당 강사에게 다시 알림이 가요.'); render(); notifyCard(c,'edit'); notifyRemoved(c, oldTeachers); return;
     }
     if(type==='book') return saveBook();
     const ts=[...sh.querySelectorAll('.fT:checked')].map(x=>x.value);
@@ -1631,7 +1632,7 @@ function openComposer(edit, source){
     document.getElementById('cBack').onclick=()=> draw();
     document.getElementById('cOk').onclick=()=>{
       if(editingBook){
-        const oldSlots = c.slots.slice();
+        const oldSlots = c.slots.slice(), oldTeachers = (c.teachers||[]).slice();
         bd.classList.remove('show');
         mutateSched(d=>{
           const stu = d.students.find(x=>x.id===c.studentId) || d.students.find(x=>x.name===c.student);
@@ -1641,7 +1642,7 @@ function openComposer(edit, source){
           stu.name = st.name.trim(); stu.subjects = subs; if(isRecStu(stu)){ if(st.cycle) stu.paymentCycle = st.cycle===8?8:4; if(!Array.isArray(stu.paidRounds)) stu.paidRounds=[]; } stu.detail = { ...(stu.detail||{}), ...(st.detail||{}) }; stu.gender = st.gender;
           stu.totalSessions = d.sessions.filter(x=>x.studentId===stu.id).length;
           renumberRounds(d, stu.id); c.studentId = stu.id; return true;
-        }).then(ok=>{ if(ok){ toast('수정했어요. 스케줄 매니저(시범판)에도 반영됐어요.'); render(); notifyCard(c,'edit'); } });
+        }).then(ok=>{ if(ok){ toast('수정했어요. 스케줄 매니저(시범판)에도 반영됐어요.'); render(); notifyCard(c,'edit'); notifyRemoved(c, oldTeachers); } });
         sorted.forEach(p=> newSessionKeys.add(p.who+'|'+p.date+'|'+p.h));
         Object.assign(c, { student:st.name.trim(), teachers, subjects:subs, course:'', count:st.total, target:(st.detail&&st.detail.targetCompany)||'', slots:sorted,
           deposit:st.dep||'예약금만', receipt:st.rc||'X', note:(st.detail&&st.detail.specialNotes)||'', detail:st.detail||{}, gender:st.gender });
@@ -1871,6 +1872,14 @@ function notifyCard(c, kind){
   if(!ids.length) return;
   const title = cardTitle(c, kind), body = cardBody(c);
   sendPush(ids.map(to=>({ to, title, body, cardId:c.id, branch:c.branch })));
+}
+// 수정하면서 담당에서 빠진 강사에게: 📤 담당에서 빠졌어요 · 학생
+function notifyRemoved(c, oldTeachers){
+  const now = c.teachers||[];
+  const ids = (oldTeachers||[]).filter(id=> id && !now.includes(id) && id!==viewer && ALL_TEACHERS[id]);
+  if(!ids.length) return;
+  const who = c.student ? c.student+(String(c.student).endsWith('님')?'':'님') : (TYPES[c.type]||{}).label||'';
+  sendPush(ids.map(to=>({ to, title:`📤 담당에서 빠졌어요 · ${who}`, body:`새 담당: ${now.length?now.map(t=>PEOPLE[t]).join(', ')+' 선생님':'없음'} · 수정: ${PEOPLE[viewer]||'운영팀'}`, cardId:c.id, branch:c.branch })));
 }
 function notifyComment(c, text){
   const ids = [...new Set([c.author, ...(c.teachers||[]), 'admin'])].filter(id=> id && (id!==viewer || id==='admin'));
