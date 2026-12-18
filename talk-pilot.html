@@ -521,9 +521,9 @@ function computeAvailability(t){
   const ws = startOfWeek(TODAY), fixed=[], covered=new Set();
   for(let dow=0; dow<7; dow++){
     const off = dow===0?6:dow-1;
-    for(let h=8; h<=22; h++){
+    for(let h=8; h<=22; h+=0.5){
       const dates=[], open=[], shut=[];
-      for(let w=0; w<HORIZON_WEEKS; w++){ const d=addDays(ws,w*7+off); dates.push(d); const st=slotStatus(t,d,h); open.push(st==='open'); shut.push(st==='closed'); }
+      for(let w=0; w<HORIZON_WEEKS; w++){ const d=addDays(ws,w*7+off); dates.push(d); const st=slotStatus(t,d,h), wr=st==='open'?workRangeOn(t,d):null; open.push(st==='open' && !!wr && wr.hours.includes(h)); shut.push(st==='closed'); }
       let w=0;
       while(w<HORIZON_WEEKS){
         if(!open[w]){ w++; continue; }

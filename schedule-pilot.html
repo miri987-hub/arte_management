@@ -3566,9 +3566,10 @@ function computeAvailability(t){
   const ws = startOfWeek(todayStr()), fixed=[], covered=new Set();
   for(let dow=0; dow<7; dow++){
     const off = dow===0?6:dow-1;
-    for(let h=8; h<=22; h++){
+    for(let h=8; h<=22; h+=0.5){
       const dates=[], open=[], shut=[];
-      for(let w=0; w<HORIZON_WEEKS; w++){ const d=addDays(ws,w*7+off); dates.push(d); const st=slotStatus(t,d,h); open.push(st==='open'); shut.push(st==='closed'); }
+      // 시작 시각은 그 선생님 근무 설정 그대로: 보통 정시, 30분 시작으로 설정했으면 18:30·19:30…
+      for(let w=0; w<HORIZON_WEEKS; w++){ const d=addDays(ws,w*7+off); dates.push(d); const st=slotStatus(t,d,h), wr=st==='open'?workRangeOn(t,d):null; open.push(st==='open' && !!wr && wr.hours.includes(h)); shut.push(st==='closed'); }
       let w=0;
       while(w<HORIZON_WEEKS){
         if(!open[w]){ w++; continue; }
@@ -3606,7 +3607,7 @@ let availBranch = 'daegu', availTeacher = null, setupTab = 'work', editItem = nu
 // 날짜 짧게 (올해가 아니면 연도도)
 const fdY = d=> d ? (d.slice(0,4)===todayStr().slice(0,4) ? fmtDateShort(d) : `'${d.slice(2,4)}.${fmtDateShort(d)}`) : '';
 const ruleDateTxt = r=> r.mode==='weekly' ? `${r.weekdays.slice().sort((a,b)=>((a+6)%7)-((b+6)%7)).map(d=>DAYN[d]).join('·')} · ${fdY(r.startDate)}부터${r.endDate?' ~'+fdY(r.endDate):''}` : r.mode==='day' ? fdY(r.date) : (r.startDate===r.endDate?fdY(r.startDate):`${fdY(r.startDate)}~${fdY(r.endDate)}`);
-const ruleTimeTxt = r=> r.mode==='off' ? '-' : r.mode==='day' ? (r.hours||[]).map(hh2).join(' · ') : `${r.startH}시~${r.endH}시`;
+const ruleTimeTxt = r=> r.mode==='off' ? '-' : r.mode==='day' ? (r.hours||[]).map(hh2).join(' · ') : `${r.startH%1?hh2(r.startH)+' 시작':r.startH+'시'}~${r.endH%1?hh2(r.endH):r.endH+'시'}`;
 const blockDateTxt = b=> b.mode==='weekly' ? `매주 ${b.weekdays.slice().sort((a,c)=>((a+6)%7)-((c+6)%7)).map(d=>DAYN[d]).join('·')}` : (b.startDate===b.endDate?fdY(b.startDate):`${fdY(b.startDate)}~${fdY(b.endDate)}`);
 function renderAvail(root){
   const isAdmin = currentRole==='admin';
@@ -3684,8 +3685,9 @@ function renderAvail(root){
         <div class="field" id="wDays"><label>요일</label><div class="row" style="gap:4px 10px">${[1,2,3,4,5,6,0].map(i=>`<label class="chk"><input type="checkbox" class="wD" value="${i}" ${i>=1&&i<=5?'checked':''}> ${DAYN[i]}</label>`).join('')}</div></div>
         <div class="row"><div class="field"><label id="wSLabel">시작일</label><input type="date" id="wS" value="${todayStr()}"></div><div class="field" id="wEBox" style="display:none"><label>종료일</label><input type="date" id="wE" value="${todayStr()}"></div></div>
         <div class="field" id="wHours" style="display:none"><label>수업 가능한 시각 (수업 시작 기준 · 30분 단위도 돼요)</label><div class="hr-grid">${[9,10,11,12,13,14,15,16,17,18,19,20,21].map(h=>`<div class="hr-row"><label class="chk"><input type="checkbox" class="wHr" value="${h}"> ${h}:00</label>${h<21?`<label class="chk half"><input type="checkbox" class="wHr" value="${h+0.5}"> ${h}:30</label>`:''}</div>`).join('')}</div></div>
-        <div class="row" id="wTime"><div class="field"><label>첫 수업 시작</label><select id="wSH">${[9,10,11,12,13,14,15,16,17,18,19,20].map(h=>`<option ${h===11?'selected':''}>${h}</option>`).join('')}</select></div>
-          <div class="field"><label>마지막 수업 끝</label><select id="wEH">${[12,13,14,15,16,17,18,19,20,21,22].map(h=>`<option ${h===21?'selected':''}>${h}</option>`).join('')}</select></div></div>
+        <div class="row" id="wTime"><div class="field"><label>첫 수업 시작</label><select id="wSH">${[9,10,11,12,13,14,15,16,17,18,19,20].flatMap(h=>[h,h+0.5]).map(h=>`<option value="${h}" ${h===11?'selected':''}>${h%1?Math.floor(h)+':30 (30분 시작)':h+':00'}</option>`).join('')}</select></div>
+          <div class="field"><label>마지막 수업 끝</label><select id="wEH">${[12,13,14,15,16,17,18,19,20,21,22].flatMap(h=>[h,h+0.5]).filter(h=>h<=22).map(h=>`<option value="${h}" ${h===21?'selected':''}>${h%1?Math.floor(h)+':30':h+':00'}</option>`).join('')}</select></div></div>
+        <div class="muted" style="font-size:12px; margin:-4px 0 8px">보통은 정시(00분) 시작이에요. 30분 시작 선생님만 "18:30 (30분 시작)"처럼 고르면 18:30·19:30·20:30… 으로 잡혀요.</div>
         <button class="btn" id="wAdd">${editItem?'수정 저장':'근무시간 등록'}</button>
         <div class="note" id="wNote">매주 반복은 시작일부터 계속 적용돼요(끝나는 날 없음). 예: 11~21이면 11시부터 20시 수업까지 가능. 그날만 다르면 '특정 날짜만'으로 넣으면 그날은 그 시간이 우선이에요.</div>` : `
         <div class="field"><label>반복 방식</label><select id="bMode"><option value="weekly">매주 반복 (요일 선택)</option><option value="range">특정 날짜·기간 (하루도 가능)</option></select></div>
