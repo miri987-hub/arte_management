@@ -461,9 +461,9 @@ function workRangeOn(t, date){
 }
 const inWork = (r,h)=> !!r && (r.hours.includes(h) || (r.ranges||[]).some(([a,b])=> h>=a && h+1<=b));
 const isOffDay = (t,date)=> workRules.some(r=>r.teacherId===t && r.mode==='off' && date>=r.startDate && date<=r.endDate) && !workRules.some(r=>r.teacherId===t && r.mode==='day' && r.date===date);
-// 빠른 계산용 색인 + 대구점 연장 대기 (8주→7회차, 4주→3회차, 12주→10회차가 지나기 전엔 그 자리를 '가능'으로 안 올려요)
+// 빠른 계산용 색인 + 대구점 연장 대기 (8주→6회차, 4주→3회차, 12주→10회차가 지나기 전엔 그 자리를 '가능'으로 안 올려요)
 let _ix = { sig:null, booked:null, holds:[] };
-const EXT_RELEASE = { 4:3, 8:7, 12:10 };
+const EXT_RELEASE = { 4:3, 8:6, 12:10 };
 const HOLD_SPEECH_IDS = ['voice','care','smart','pt','business','communication','group','stewardess','middle_school_speech'];   // 스피치 항목
 const extRelease = n=> EXT_RELEASE[n] || (n<=8 ? n-1 : n-2);
 function buildHolds(d, today){

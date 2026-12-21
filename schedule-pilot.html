@@ -3549,9 +3549,9 @@ function ix(){
   _ix = { sig, booked, holds: buildHolds(data, todayStr()) };
   return _ix;
 }
-// ★ 대구점 연장 대기: 8주 과정은 7회차, 4주는 3회차, 12주는 10회차 수업이 지나기 전까지
+// ★ 대구점 연장 대기: 8주 과정은 6회차, 4주는 3회차, 12주는 10회차 수업이 지나기 전까지
 //   마지막 수업 다음 주부터 같은 요일·시간은 '가능'으로 올리지 않아요 (연장할 수도 있으니까)
-const EXT_RELEASE = { 4:3, 8:7, 12:10 };
+const EXT_RELEASE = { 4:3, 8:6, 12:10 };
 const HOLD_SPEECH_IDS = ['voice','care','smart','pt','business','communication','group','stewardess','middle_school_speech'];   // 스피치 항목
 const extRelease = n=> EXT_RELEASE[n] || (n<=8 ? n-1 : n-2);
 function buildHolds(d, today){
