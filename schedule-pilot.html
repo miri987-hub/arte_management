@@ -1430,7 +1430,7 @@ function getPaymentAlerts(){
   const today = todayStr();
   const visibleIds = new Set(visibleSessions().map(s=>s.id));
   return data.sessions
-    .filter(s=> visibleIds.has(s.id) && s.date <= today && sessionPaymentDue(s, studentById(s.studentId)))
+    .filter(s=> visibleIds.has(s.id) && !ableHidden(data,s) && s.date <= today && sessionPaymentDue(s, studentById(s.studentId)))
     .sort((a,b)=> a.date.localeCompare(b.date))
     .map(s=> ({ session: s, studentName: studentName(s.studentId), dueDate: s.date }));
 }
