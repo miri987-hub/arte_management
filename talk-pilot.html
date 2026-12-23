@@ -1486,6 +1486,7 @@ function openComposer(edit, source){
     const L = (d.sessions||[]).filter(x=>x.studentId===stuId && x.status!=='delayed_moved' && (all || x.date>=addDays(TODAY,-7))).sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time));
     return all ? L : L.slice(0,24);
   }
+  function pkPrevHtml(){ const r=pkgDates(); return r.out.length ? `<div class="pk-prev"><b>추가 연장 과정 1/${chgPkg.n} ~ ${chgPkg.n}/${chgPkg.n}</b> · ${r.out.map(x=>fmtSD(x)).join(', ')}${r.out.length<chgPkg.n?` <span class="cx">(${chgPkg.n-r.out.length}회 자리가 부족해요)</span>`:''}${r.skipped.length?`<div class="muted">건너뜀: ${r.skipped.map(x=>fmtSD(x.date)+' '+esc(x.why)).join(' / ')}</div>`:''}<div class="muted">1회차에 ⭐결제 필요 표시가 붙어요.</div></div>` : '<div class="muted" style="font-size:12px">시작일·시간(19:30처럼)·강사·회수를 넣으면 날짜가 나와요.</div>'; }
   function readChg(){
     sh.querySelectorAll('[data-cs]').forEach(el=>{ const o=chgSel[el.dataset.cs]=chgSel[el.dataset.cs]||{}; o.on=el.checked; });
     sh.querySelectorAll('[data-cx]').forEach(el=>{ const o=chgSel[el.dataset.cx]=chgSel[el.dataset.cx]||{}; o.on=el.checked; o.act='cancel'; });
@@ -1549,17 +1550,21 @@ function openComposer(edit, source){
         ${isRecStu(stu)?'':`<button type="button" class="ak ${chgMode==='pkg'?'on':''}" data-chgmode="pkg"><b>추가 연장 과정</b><small>연장 과정 1회차부터 · 예: 스피치 4회 듣고 8회 연장 → 1/8~8/8</small></button>`}
         <button type="button" class="ak ${chgMode==='round'?'on':''}" data-chgmode="round"><b>➕ 회차 추가</b><small>${isRecStu(stu)?`🎭 연기·뮤지컬: 계속 이어서 추가 (1/${cycOf(stu)} → ${cycOf(stu)}/${cycOf(stu)} → 다시 1/${cycOf(stu)})`:'지금 과정에 1~2회 더 · 예: 면접 3회 + 2회 → 1/5~5/5'}</small></button>
       </div>
-      ${chgMode==='pkg' ? (()=>{ const r=pkgDates(); return `<div class="add-r pk">
+      ${chgMode==='pkg' ? (()=>{ return `<div class="add-r pk">
           <label>시작일 <input type="date" id="pkS" value="${chgPkg.start}"></label>
           <label>시간 ${tIn('id="pkH"', chgPkg.h)}</label>
           <label>강사 <select id="pkT">${tOptsB(chgPkg.t)}</select></label>
           <label>매주 <input type="number" id="pkN" min="1" value="${chgPkg.n||''}" style="width:52px">회</label>
         </div>
-        ${r.out.length ? `<div class="pk-prev"><b>추가 연장 과정 1/${chgPkg.n} ~ ${chgPkg.n}/${chgPkg.n}</b> · ${r.out.map(x=>fmtSD(x)).join(', ')}${r.out.length<chgPkg.n?` <span class="cx">(${chgPkg.n-r.out.length}회 자리가 부족해요)</span>`:''}${r.skipped.length?`<div class="muted">건너뜀: ${r.skipped.map(x=>fmtSD(x.date)+' '+esc(x.why)).join(' / ')}</div>`:''}<div class="muted">1회차에 ⭐결제 필요 표시가 붙어요.</div></div>` : '<div class="muted" style="font-size:12px">시작일·시간(19:30처럼)·강사·회수를 넣으면 날짜가 나와요.</div>'}`; })() : ''}
+        <div id="pkPrev">${pkPrevHtml()}</div>`; })() : ''}
       ${chgMode==='round' ? `${chgAdds.map((a,i)=>`<div class="add-r"><span class="rn add">추가 ${i+1}</span><input type="date" data-ad="${i}" value="${a.date}"> ${tIn(`data-ah="${i}"`, a.h)} <select data-at="${i}">${tOptsB(a.t)}</select> <button class="btn secondary tiny" data-arm="${i}" type="button">빼기</button></div>`).join('')}
       <button class="btn secondary tiny" id="chgAddBtn" type="button" style="margin-top:6px">＋ 회차 하나 더</button>` : ''}
     </div>`;
-    box.querySelectorAll('input,select').forEach(el=> el.onchange=()=>{ readChg(); setTimeout(drawChg, 0); });
+    // 날짜·시간·숫자 칸은 타이핑 중에 다시 그리면 커서가 튕겨서(특히 연도) 값만 읽어요. 체크·선택만 화면을 다시 그려요.
+    box.querySelectorAll('input,select').forEach(el=>{
+      const typing = el.tagName==='INPUT' && ['date','time','number','text'].includes(el.type);
+      el.onchange = ()=>{ readChg(); if(typing){ const pv=document.getElementById('pkPrev'); if(pv) pv.innerHTML=pkPrevHtml(); } else if(el.id!=='pkT' && !el.dataset.ct && !el.dataset.at) setTimeout(drawChg, 0); else { const pv=document.getElementById('pkPrev'); if(pv) pv.innerHTML=pkPrevHtml(); } };
+    });
     box.querySelectorAll('[data-arm]').forEach(b=> b.onclick=()=>{ readChg(); chgAdds.splice(+b.dataset.arm,1); drawChg(); });
     const lastOf = ()=>{ const all=(d.sessions||[]).filter(x=>x.studentId===stu.id && x.status!=='delayed_moved').sort((a,b)=>(a.date+a.time).localeCompare(b.date+b.time)); return all[all.length-1]; };
     box.querySelectorAll('[data-chgmode]').forEach(b=> b.onclick=()=>{
@@ -1620,7 +1625,15 @@ function openComposer(edit, source){
   function bindBook(){
     const redraw=()=>{ const y=sh.scrollTop; grab(); saveDraft(); draw(); sh.scrollTop=y; };
     const pv=()=>{ grab(); };
-    ['wT','wS','bMode','bTotal'].forEach(id=>{ const el=document.getElementById(id); if(el) el.onchange=()=>{ if(id==='bMode'){ grab(); st.mode=el.value; } redraw(); }; });
+    ['wT','bMode'].forEach(id=>{ const el=document.getElementById(id); if(el) el.onchange=()=>{ if(id==='bMode'){ grab(); st.mode=el.value; } redraw(); }; });
+    // 시작일·횟수는 타이핑 중엔 값만 읽고, 칸을 벗어날 때 한 번만 다시 그려요 (연도 칠 때 튕기지 않게)
+    ['wS','bTotal'].forEach(id=>{ const el=document.getElementById(id); if(!el) return; let dirty=false;
+      el.onchange=()=>{ grab(); dirty=true; };
+      el.addEventListener('focusout', e=>{ if(!dirty) return; dirty=false; const to=e.relatedTarget;
+        if(to && to.tagName==='BUTTON') return;   // 버튼을 누르러 간 거면 버튼이 알아서 처리
+        const key = to ? (to.id ? '#'+to.id : [...to.attributes].filter(a=>a.name.startsWith('data-')||a.name==='name').map(a=>`[${a.name}="${a.value}"]`).join('')) : null;
+        setTimeout(()=>{ redraw(); if(key){ try{ const n=sh.querySelector(key); if(n) n.focus(); }catch(_){} } },0); });
+    });
     const wH=document.getElementById('wH'); if(wH) wH.onchange=pv;
     sh.querySelectorAll('.bSub').forEach(el=> el.onchange=redraw);
     sh.querySelectorAll('[name=bCycle]').forEach(el=> el.onchange=redraw);

@@ -4059,7 +4059,16 @@ function renderPlanner(root){
   g('pWant').value=PL.want; g('pLen').value=PL.len;
   const sync=()=>{ PL.student=g('pStu').value; PL.want=g('pWant').value; PL.len=g('pLen').value; PL.exam=g('pExam').value||PL.exam; PL.from=g('pFrom').value||PL.from; PL.count=Math.max(1,+g('pCount').value||1); if(PL.dayMode!=='each'){ PL.startH=+g('pSH').value; PL.endH=+g('pEH').value; PL.days=[...document.querySelectorAll('.pDay:checked')].map(c=>+c.value); }
     else { document.querySelectorAll('.pdOn').forEach(c=>{ PL.dh[+c.dataset.d].on=c.checked; }); document.querySelectorAll('.pdS').forEach(c=>{ PL.dh[+c.dataset.d].s=+c.value; }); document.querySelectorAll('.pdE').forEach(c=>{ PL.dh[+c.dataset.d].e=+c.value; }); document.querySelectorAll('.pdAll').forEach(c=>{ PL.dh[+c.dataset.d].all=c.checked; }); } };
-  ['pWant','pLen','pExam','pFrom','pCount','pSH','pEH'].forEach(id=>{ const el=g(id); if(el) el.onchange=()=>{ sync(); PL.result=null; render(); }; });
+  ['pWant','pLen','pSH','pEH'].forEach(id=>{ const el=g(id); if(el) el.onchange=()=>{ sync(); PL.result=null; render(); }; });
+  // 날짜·횟수 칸은 타이핑 중(특히 연도) 다시 그리면 튕겨서: 값만 읽고, 칸을 벗어날 때 한 번 다시 그려요
+  ['pExam','pFrom','pCount'].forEach(id=>{ const el=g(id); if(!el) return; let dirty=false;
+    el.onchange=()=>{ sync(); dirty=true; };
+    el.addEventListener('focusout', e=>{ if(!dirty) return; dirty=false; const to=e.relatedTarget;
+      if(to && to.tagName==='BUTTON') return;   // 버튼(추천 일정 짜기 등)은 누르면 알아서 새 값으로 계산해요
+      PL.result=null;
+      const key = to && to.id ? '#'+to.id : null;
+      setTimeout(()=>{ render(); if(key){ const n=document.querySelector(key); if(n) n.focus(); } },0); });
+  });
   document.querySelectorAll('.pDay,.pdOn,.pdS,.pdE,.pdAll').forEach(c=> c.onchange=()=>{ sync(); PL.result=null; render(); });
   document.querySelectorAll('[data-pmode]').forEach(b=> b.onclick=()=>{ sync(); const m=b.dataset.pmode; if(m===PL.dayMode) return; if(m==='each' && !PL.dh) PL.dh=plDefaultDh(); PL.dayMode=m; PL.result=null; render(); });
   g('pStu').oninput=()=>{ PL.student=g('pStu').value; };
