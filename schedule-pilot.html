@@ -1847,7 +1847,7 @@ function renderSessionRow(s){
   return `<tr${rowStyle}>
     <td>${s.time}</td>
     <td>${isFirstSession(s) ? '<span class="first-tag">🌱첫수업 </span>' : ''}${isDue ? '<span class="pay-tag">⭐결제! </span>' : ''}${s.status==='noshow' ? '<span class="noshow-tag">❗당취 </span>' : ''}${nameHtml}</td>
-    <td>${subjectLabelsFull(student)}</td>
+    <td>${subjectLabelsFull(student)}${s.notes && s.notes.trim() ? ` <span title="${escapeHtml(s.notes)}" style="cursor:help">📝</span>` : ''}</td>
     <td>${sessionRoundLabel(s, student)}</td>
     <td>${teacherName(s.teacherId)}</td>
     <td><span class="badge ${cls}">${label}</span></td>

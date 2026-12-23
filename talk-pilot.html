@@ -1049,6 +1049,13 @@ const chgLine = it=> it.act==='add' ? `${it.pkg?'추가 연장 과정':'회차 �
 function korTime(t){ const [H,M]=t.split(':').map(Number); const ap=H<12?'오전':'오후', h=H<=12?H:H-12; return `${ap} ${h}시${M?M+'분':''}`; }
 function afterLine(x){ const [,m,dd]=x.date.split('-').map(Number); return `${m}월 ${dd}일 ${DAYN[weekdayOf(x.date)]} ${korTime(x.time)}${x.r?` (${x.l||x.r}회차)`:''}`; }
 function afterText(c){ return '[이후 일정]\n' + (c.chg.after||[]).map(afterLine).join('\n'); }
+// 업무톡에서 옮긴 수업 → 스케줄 매니저에 파란색(보강 안내 필요)으로, 업무톡 내용은 그 날짜 메모로
+function markChanged(s, card, fromTxt){
+  s.rescheduleNoticeNeeded = true; s.rescheduleNoticeDone = false;
+  const memo = String(card.text||card.note||'').trim();
+  const line = `업무톡${memo?': '+memo:''}${fromTxt?` (${fromTxt}에서 변경)`:''}`;
+  s.notes = s.notes && s.notes.trim() ? (s.notes.includes(line) ? s.notes : s.notes.trim()+'\n'+line) : line;
+}
 async function applyChg(card){
   let why = '';
   card.chg.status = 'applying'; render();
@@ -1063,6 +1070,7 @@ async function applyChg(card){
       if(it.act==='move'){
         if(busy(it.to.t, it.to.date, hh(it.to.h), s.id)){ why = `${fmtSD(it.to.date)} ${hourKo(it.to.h)}에 이미 다른 일정이 있어요`; return false; }
         s.date = it.to.date; s.time = hh(it.to.h); s.teacherId = it.to.t;
+        markChanged(s, card, `${fmtSD(it.from.date)} ${hourKo(it.from.h)}`);
       }
     }
     if(card.chg.pkgN && stu){
@@ -1100,7 +1108,9 @@ async function applyChg(card){
         let cand = addDays(tpl.date > it.from.date ? tpl.date : it.from.date, 7), g=0;
         if(weekdayOf(cand)!==weekdayOf(tpl.date)) cand = addDays(tpl.date,7);
         while(busy(tpl.teacherId, cand, tpl.time) && g<26){ cand = addDays(cand,7); g++; }
-        d.sessions.push({ id:'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), studentId:stuId, teacherId:tpl.teacherId, date:cand, time:tpl.time, round:0, totalRounds:0, status:'scheduled', paid:false });
+        const ns = { id:'x'+Date.now().toString(36)+Math.random().toString(36).slice(2,6), studentId:stuId, teacherId:tpl.teacherId, date:cand, time:tpl.time, round:0, totalRounds:0, status:'scheduled', paid:false };
+        markChanged(ns, card, `${fmtSD(it.from.date)} ${hourKo(it.from.h)} 딜레이`);
+        d.sessions.push(ns);
         it.result = { date:cand, h:tH(tpl.time), t:tpl.teacherId };
       }
     }
