@@ -3499,7 +3499,11 @@ function workRangeOn(t, date){
   const sp = mine.filter(r=>(r.mode==='range'||r.mode==='off') && date>=r.startDate && date<=r.endDate);
   if(sp.length){ const r=sp[sp.length-1]; return r.mode==='off'?null:{ hours:span(r), ranges:[[r.startH,r.endH]] }; }
   const wk = mine.filter(r=>r.mode==='weekly' && r.weekdays.includes(dow) && date>=r.startDate && (!r.endDate||date<=r.endDate));
-  if(!wk.length) return null; const r=wk[wk.length-1]; return { hours:span(r), ranges:[[r.startH,r.endH]] };
+  if(!wk.length) return null;
+  // 같은 날부터 시작한 매주 근무는 합쳐요 (예: 수 11~18시 + 수 18:30~21:30). 더 나중에 시작한 근무가 있으면 그게 예전 것을 대신해요.
+  const latest = wk.reduce((m,r)=> r.startDate>m ? r.startDate : m, '');
+  const use = wk.filter(r=>r.startDate===latest);
+  return { hours:[...new Set(use.flatMap(span))].sort((x,y)=>x-y), ranges:use.map(r=>[r.startH,r.endH]) };
 }
 // 근무시간 안인지: 매주 11~21시면 19시 30분 시작(20시 20분 끝)도 안으로 봐요
 const inWork = (r,h)=> !!r && (r.hours.includes(h) || (r.ranges||[]).some(([a,b])=> h>=a && h+1<=b));
