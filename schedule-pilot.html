@@ -145,6 +145,8 @@
   }
   .tt-cell.completed{ background:#E9F3EC; color:var(--green); }
   .tt-cell.noshow{ background:#FBEAE7; color:var(--red); text-decoration: line-through; font-style:italic; }
+  .tt-cell.able{ background:#EDE7F6; color:#553A86; border-left:3px solid #7B5BB5; cursor:pointer; }
+  .tt-cell.able.noshow{ text-decoration:line-through; opacity:.75; }
   .tt-cell.blocked{ background:#E9F0F9; color:var(--blue); font-style:italic; cursor:pointer; }
   .tt-cell.blocked.readonly{ cursor:default; }
   .pay-tag{ color: var(--red); font-weight:800; }
@@ -403,12 +405,124 @@ function toast(msg){
 // the core piece that prevents one person's save from silently wiping out
 // another person's change when 2-3 people use the admin page at once.
 let lastLoadedAt = null;
+// ===== 🎬 에이블 연동 (읽기만) ==========================================================
+// 이지원 선생님은 에이블(연기·뮤지컬)과 아르떼(스피치·면접) 수업을 둘 다 하세요.
+// 에이블 스케줄('able-management-v1')을 읽어서 → 시간표에 보여주고 가능시간에서 빼요.
+// 보강·일정변경·연장·취소도 그대로 따라와요. 에이블에도 아르떼에도 아무것도 저장하지 않아요.
+const ABLE_KEY = 'able-management-v1', ABLE_SHARED = ['이지원'];   // 동명이인(이소정)이 있어서 이름을 꼭 여기 적은 선생님만
+const ABLE_SUBJ = { acting_audition:'연기오디션', acting_hobby:'연기취미', musical_audition:'뮤지컬오디션', musical_hobby:'뮤지컬취미', vocal_audition:'뮤지컬오디션', vocal_hobby:'뮤지컬취미' };
+const ABLE_ACT_IDS = Object.keys(ABLE_SUBJ);
+let ableRow = null, ableErr = false, _able = {};
+const ableNm = n=> String(n||'').replace(/\s+/g,'');   // 띄어쓰기만 다른 이름은 같은 학생으로
+const ableH = t=>{ const [a,b]=String(t||'0:0').split(':').map(Number); return a+(b||0)/60; };
+const ableHM = h=>{ const m=Math.round(h*60); return String(Math.floor(m/60)).padStart(2,'0')+':'+String(m%60).padStart(2,'0'); };
+async function loadAble(client){
+  try{
+    const { data:row, error } = await client.from('app_data').select('value, updated_at').eq('id', ABLE_KEY).maybeSingle();
+    if(error || !row || !row.value) throw (error || new Error('no able row'));
+    ableRow = row; ableErr = false;
+  }catch(e){ console.error('able load', e); ableErr = true; }   // 못 읽으면 마지막으로 읽은 내용을 그대로 써요
+  return !ableErr;
+}
+async function ableChanged(client){
+  try{
+    const { data:row, error } = await client.from('app_data').select('updated_at').eq('id', ABLE_KEY).maybeSingle();
+    if(error || !row) throw (error || new Error('no able row'));
+    return ableErr || !ableRow || row.updated_at !== ableRow.updated_at;
+  }catch(e){ const was=ableErr; ableErr = true; return !was; }
+}
+const ableSig = ()=> ableRow ? ableRow.updated_at : '-';
+// d: 아르떼 스케줄 (선생님 이름을 맞추고, 아르떼에 손으로 넣어둔 같은 연기·뮤지컬 학생을 찾는 데만 써요)
+function ableView(d){
+  const S = d.students||[], T = d.teachers||[], X = d.sessions||[];
+  if(_able.d===d && _able.row===ableRow && _able.S===S && _able.n===S.length && _able.tn===T.length && _able.X===X && _able.xn===X.length) return _able;   // 같은 자료면 다시 계산하지 않아요
+  const nw = new Date(), today = `${nw.getFullYear()}-${String(nw.getMonth()+1).padStart(2,'0')}-${String(nw.getDate()).padStart(2,'0')}`;
+  const ts = T.filter(t=> !t.retired && t.role!=='manager' && ABLE_SHARED.includes(ableNm(t.name)));
+  const list = [], hide = new Map(), byDay = new Map(), dup = new Set(), only = [], clash = [], v = (ableRow && ableRow.value) || {};
+  const isAct = s=> (s.subjects||[]).some(k=>ABLE_ACT_IDS.includes(k)), allAct = s=> isAct(s) && s.subjects.every(k=>ABLE_ACT_IDS.includes(k));
+  const sm = {}; S.forEach(s=> sm[s.id]=s);
+  ts.forEach(t=>{
+    const ids = new Set((v.teachers||[]).filter(x=>ableNm(x.name)===ableNm(t.name)).map(x=>x.id));
+    const st = {}; (v.students||[]).forEach(s=> st[s.id]=s);
+    const from = {};   // 에이블 학생 이름 → 이 날짜부터는 에이블 일정이 기준 (첫 수업이 앞날이면 오늘부터: 첫 수업을 보강으로 미뤄도 옛 시간이 남지 않게)
+    (v.students||[]).forEach(s=>{ if(ids.has(s.teacherId) && s.name) from[ableNm(s.name)]=today; });
+    (v.sessions||[]).forEach(x=>{
+      if(!ids.has(x.teacherId) || x.status==='delayed_moved' || !x.date || !x.time) return;
+      const s = st[x.studentId] || {}, h = ableH(x.time), dur = +x.duration || 50, cyc = s.paymentCycle===8 ? 8 : 4;
+      const o = { id:'able:'+x.id, able:true, teacherId:t.id, name:s.name||'에이블 학생', date:x.date, time:x.time, h, dur, end:h+dur/60, status:x.status||'scheduled', notes:x.notes||'',
+        rl: x.round ? `${((x.round-1)%cyc)+1}/${cyc}` : '', subj:[...new Set((s.subjects||[]).map(k=>ABLE_SUBJ[k]).filter(Boolean))].join(', '), changed: !!(x.rescheduleNoticeNeeded && !x.rescheduleNoticeDone) };
+      list.push(o); const k=t.id+'|'+x.date; (byDay.get(k)||byDay.set(k,[]).get(k)).push(o);
+      if(s.name){ const n=ableNm(s.name); if(!from[n] || x.date<from[n]) from[n]=x.date; dup.add(t.id+'|'+x.date+'|'+x.time+'|'+n); }
+    });
+    // 아르떼에 예전에 손으로 넣어둔 같은 학생은 에이블 쪽이 맞는 일정 → 에이블이 기준인 날짜부터는 화면·계산에서 숨겨요 (지우지 않아요)
+    // 연기·뮤지컬만 듣는 학생만 통째로 숨겨요. 스피치도 같이 듣는 학생은 스피치 수업이 숨겨지면 안 되니까 똑같은 시간의 수업만 숨겨요.
+    const act = S.filter(isAct); act.forEach(s=>{ const f = from[ableNm(s.name)]; if(f && allAct(s)) hide.set(s.id+'|'+t.id, f); });
+    const fut = new Set(X.filter(x=> x.teacherId===t.id && x.status!=='delayed_moved' && x.date>=today).map(x=>x.studentId));
+    act.forEach(s=>{ if(fut.has(s.id) && !hide.has(s.id+'|'+t.id)) only.push(s.name); });
+  });
+  _able = { d, row:ableRow, S, n:S.length, tn:T.length, X, xn:X.length, list, hide, byDay, dup, sm, only:[...new Set(only)], clash, today };
+  _able.sig = (ableRow?ableRow.updated_at:'-')+'|'+today+'|'+list.length+'|'+[...hide.keys()].join(',');
+  // 안전망: 앞으로의 아르떼 수업과 에이블 수업이 실제로 겹친 게 있으면 찾아요
+  if(list.length) X.forEach(x=>{ if(x.status==='delayed_moved' || x.status==='noshow' || x.date<today || !byDay.has(x.teacherId+'|'+x.date) || ableHidden(d,x)) return; const o = byDay.get(x.teacherId+'|'+x.date).find(o=> o.status!=='noshow' && ableH(x.time)<o.end-1e-6 && ableH(x.time)+50/60>o.h+1e-6); if(o) clash.push({ x, o, name:(sm[x.studentId]||{}).name||'' }); });
+  clash.sort((a,b)=>(a.x.date+a.x.time).localeCompare(b.x.date+b.x.time));
+  return _able;
+}
+const ableReset = ()=>{ _able = {}; };
+const ableHidden = (d,s)=>{ const v = _able.d===d && _able.row===ableRow ? _able : ableView(d); if(!v.list.length && !v.hide.size) return false; const f = v.hide.get(s.studentId+'|'+s.teacherId); return (!!f && s.date>=f) || (v.dup.size>0 && v.dup.has(s.teacherId+'|'+s.date+'|'+s.time+'|'+ableNm((v.sm[s.studentId]||{}).name))); };
+const ableOn = (d,t,date)=> ableView(d).byDay.get(t+'|'+date) || [];
+// 가능시간 계산용 시작 시각들: 한 시간 칸 계산(±1시간)에 맞춰, 50분보다 긴 수업(80분 등)은 끝나는 시각까지 덮어요
+const ableStarts = o=>{ const out=[o.h], extra=o.dur/60-1; for(let k=0.5;k<extra;k+=0.5) out.push(o.h+k); if(extra>0) out.push(o.h+extra); return out; };
+// 가능시간 칸으로 보여도 되는지 (끝나고 바로 다른 건물이라 한 시간 간격을 지켜요)
+const ableBusy = (d,t,date,h)=> ableOn(d,t,date).some(o=> ableStarts(o).some(x=> Math.abs(x-h)<1-1e-6));
+const ableHit = (d,t,date,h,len)=> ableOn(d,t,date).find(o=> h<o.end-1e-6 && h+(len||50)/60>o.h+1e-6) || null;
+// 끝나고 15분 안에 바로 이어지는 에이블 수업 (건물 이동 경고용)
+const ableNear = (d,t,date,h,len)=>{ const e=h+(len===100?110:50)/60, l=ableOn(d,t,date); return { prev:l.some(o=>h-o.end>=-1e-6 && h-o.end<=0.26), next:l.some(o=>o.h-e>=-1e-6 && o.h-e<=0.26) }; };
+let ableShut = '';   // 닫은 노란 안내
+let _ableDrawn = null;   // 지금 화면에 그려진 에이블 일정
+const ableFp = d=>{ const v=ableView(d); return JSON.stringify([v.list,[...v.hide]]); };
+function ableWarnBar(show, d, polling){
+  if(d && !polling) _ableDrawn = ableFp(d);
+  const put = (id, txt, bg, fg, x)=>{ let b=document.getElementById(id); if(!txt){ if(b) b.remove(); return; }
+    if(!b){ b=document.createElement('div'); b.id=id; document.body.prepend(b); }
+    b.style.cssText=`position:relative;z-index:60;background:${bg};color:${fg};padding:9px 40px 9px 14px;font-size:13.5px;font-weight:700;line-height:1.5;text-align:center`; b.textContent=txt;
+    if(x){ const c=document.createElement('button'); c.textContent='✕'; c.setAttribute('aria-label','닫기'); c.style.cssText='position:absolute;right:8px;top:6px;border:0;background:none;color:inherit;font-size:15px;padding:4px 8px;cursor:pointer'; c.onclick=()=>{ ableShut=txt; b.remove(); }; b.appendChild(c); } };
+  const v = show && d ? ableView(d) : null, md = s=> `${+s.slice(5,7)}/${+s.slice(8)}`;
+  const only = v && !ableErr && v.only.length ? `이지원 선생님 연기·뮤지컬 학생 중 에이블과 이름이 안 맞거나 스피치도 같이 듣는 학생: ${v.only.join(', ')} — 이 학생은 에이블에서 보강을 잡아도 아르떼의 옛 시간이 남을 수 있어요. 아르떼 쪽 연기 수업을 확인해주세요.` : '';
+  put('ableOnly', only===ableShut ? '' : only, '#FFF3CD', '#6B4E00', true);
+  put('ableClash', v && v.clash.length ? `🚨 이지원 선생님 수업이 겹쳤어요: ${v.clash.slice(0,5).map(c=>`${md(c.x.date)} 아르떼 ${c.name} ${c.x.time} ↔ 에이블 ${c.o.name} ${c.o.time}`).join(' / ')}${v.clash.length>5?` 외 ${v.clash.length-5}건`:''}` : '', '#B3382C', '#fff');
+  put('ableWarn', show && ableErr ? '⚠️ 에이블 수업을 불러오지 못했어요. 이지원 선생님 가능시간이 맞지 않을 수 있으니 예약 전에 에이블 스케줄을 확인해주세요.' : '', '#B3382C', '#fff');
+}
+// 뭔가 쓰는 중이면 화면을 새로 그리지 않아요 (쓰던 내용이 지워지지 않게). 겹침 확인에는 최신 에이블 일정이 바로 쓰여요.
+function ableFormBusy(){
+  if(document.querySelector('#modalBackdrop.show,#bigBd.show,#backdrop.show')) return true;
+  const a=document.activeElement; if(a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return true;
+  return [...document.querySelectorAll('input,textarea')].some(e=> e.type==='checkbox'||e.type==='radio' ? e.checked!==e.defaultChecked : e.value!==e.defaultValue);
+}
+// 5초마다 에이블이 바뀌었는지 확인 (창이 열려 있어도 자료는 받아둬요)
+function ablePoll(client, o){
+  let wait=false, busy=false;
+  setInterval(async ()=>{
+    if(busy || !o.ready()) return; busy=true;
+    try{
+      const e0=ableErr;
+      if(await ableChanged(client)){ await loadAble(client); ableReset(); }
+      const same = ableFp(o.data())===_ableDrawn; if(!same){ if(o.apply) o.apply(); wait=true; } else wait=false;
+      if(_able.today && _able.today!==new Date(Date.now()-new Date().getTimezoneOffset()*6e4).toISOString().slice(0,10)) ableReset();
+      if(ableErr!==e0 || wait) o.bar();
+      if(wait && !ableFormBusy()){ wait=false; o.draw(); }
+    }catch(e){ console.error('able poll', e); }
+    busy=false;
+  }, 5000);
+}
+// ======================================================================================
+
 
 // Pulls the latest saved value (+ its updated_at) from Supabase into memory.
 // Deliberately does NOT touch role/URL/PIN handling — access control lives
 // in render() itself, so every render (including background refreshes) is
 // checked the same way.
 async function fetchLatestData(){
+  const ableP = loadAble(supabaseClient);
   try{
     const { data: row, error } = await supabaseClient
       .from('app_data')
@@ -434,6 +548,7 @@ async function fetchLatestData(){
     if(!data.workRules) data.workRules = []; // 시범판: 강사 근무시간(가능 범위)
     if(!data.closures){ data.closures = DEFAULT_CLOSURES.map(c=>({...c})); } // 시범판: 학원 전체 휴원일
     lastLoadedAt = row ? row.updated_at : null;
+    await ableP;
     return true;
   }catch(e){
     console.error('fetchLatestData error', e);
@@ -937,7 +1052,8 @@ function findConflict(teacherId, date, time, excludeSessionId){
     s.teacherId === teacherId &&
     s.date === date &&
     s.time === time &&
-    s.status !== 'delayed_moved' // moved-away sessions don't block
+    s.status !== 'delayed_moved' && // moved-away sessions don't block
+    !ableHidden(data, s)
   );
 }
 
@@ -950,6 +1066,8 @@ function checkAvailability(teacherId, date, time, excludeSessionId){
   if(closed) return { type:'closure', closure: closed };
   const sessionConflict = findConflict(teacherId, date, time, excludeSessionId);
   if(sessionConflict) return { type:'session', session: sessionConflict };
+  const ab = ableHit(data, teacherId, date, ableH(time), 50);
+  if(ab) return { type:'block', able:ab, block:{ startTime:ab.time, endTime:ableHM(ab.end), label:`🎬 에이블 수업 (${ab.name})` } };
   const blockHit = blocksForTeacherOnDate(teacherId, date).find(b=>
     b.startTime === b.endTime ? time === b.startTime : (time >= b.startTime && time < b.endTime)
   );
@@ -962,6 +1080,7 @@ function availabilityMessage(conflict, teacherId, date, time){
     return `같은 시간에 타 학생이 있습니다. (${teacherName(teacherId)} 강사 · ${fmtDate(date)} ${time} · ${studentName(conflict.session.studentId)} 학생)`;
   }
   const b = conflict.block;
+  if(conflict.able) return `같은 시간에 에이블 수업이 있어요. (${teacherName(teacherId)} 강사 · ${fmtDate(date)} ${b.startTime}~${b.endTime} · ${conflict.able.name} 학생)`;
   const timeLabel = b.startTime===b.endTime ? b.startTime : `${b.startTime}~${b.endTime}`;
   return `이 시간은 ${teacherName(teacherId)} 강사의 쉬는시간/불가시간입니다. (${fmtDate(date)} ${timeLabel}${b.label ? ' · '+b.label : ''})`;
 }
@@ -1124,6 +1243,8 @@ function expandBlocksForMonth(monthStr, teacherFilterId){
 
 // ---- rendering ----
 function render(){
+  ableReset();
+  ableWarnBar(currentRole==='admin' || ABLE_SHARED.includes(teacherName(currentRole)), data);
   _firstSess.ids = null; render._tick = (render._tick||0)+1;
   // Access check first — nothing below runs unless this window is unlocked.
   if(!passAccessGate()) return;
@@ -1324,7 +1445,7 @@ function getPaymentAlerts(){
   const today = todayStr();
   const visibleIds = new Set(visibleSessions().map(s=>s.id));
   return data.sessions
-    .filter(s=> visibleIds.has(s.id) && s.date <= today && sessionPaymentDue(s, studentById(s.studentId)))
+    .filter(s=> visibleIds.has(s.id) && !ableHidden(data,s) && s.date <= today && sessionPaymentDue(s, studentById(s.studentId)))
     .sort((a,b)=> a.date.localeCompare(b.date))
     .map(s=> ({ session: s, studentName: studentName(s.studentId), dueDate: s.date }));
 }
@@ -1400,7 +1521,7 @@ function updateScheduleResults(){
   const query = scheduleSearchQuery.trim().toLowerCase();
 
   const sessions = visibleSessions()
-    .filter(s => s.status !== 'delayed_moved')
+    .filter(s => s.status !== 'delayed_moved' && !ableHidden(data,s))
     .filter(s => scheduleTeacherFilter === 'all' || s.teacherId === scheduleTeacherFilter)
     .filter(s => s.date.slice(0,7) === scheduleMonthFilter)
     .filter(s => !query || studentName(s.studentId).toLowerCase().includes(query));
@@ -1416,6 +1537,8 @@ function updateScheduleResults(){
     byDate[date] = byDate[date] || [];
     byDate[date].push({ type:'block', time:block.startTime, block });
   });
+  ableView(data).list.filter(o=> (currentRole==='admin' || o.teacherId===currentRole) && (scheduleTeacherFilter==='all' || o.teacherId===scheduleTeacherFilter) && o.date.slice(0,7)===scheduleMonthFilter && (!query || o.name.toLowerCase().includes(query)))
+    .forEach(o=>{ (byDate[o.date] = byDate[o.date] || []).push({ type:'able', time:o.time, o }); });
   const dates = Object.keys(byDate).sort();
 
   let html = '';
@@ -1432,7 +1555,7 @@ function updateScheduleResults(){
         <th>시간</th><th>학생</th><th>과목</th><th>회차</th><th>담당강사</th><th>상태</th>${readOnlyView ? '' : '<th>처리</th>'}
       </tr></thead><tbody>`;
       byDate[d].sort((a,b)=>a.time.localeCompare(b.time)).forEach(item=>{
-        html += item.type==='block' ? renderBlockRow(item.block, d) : renderSessionRow(item.s);
+        html += item.type==='able' ? renderAbleRow(item.o) : item.type==='block' ? renderBlockRow(item.block, d) : renderSessionRow(item.s);
       });
       html += `</tbody></table></div></div>`;
     });
@@ -1554,7 +1677,7 @@ function renderTimetable(root){
     html += `<div class="panel"><div class="empty">강사를 선택해주세요.</div></div>`;
   } else {
     const sessions = data.sessions.filter(s=>
-      s.teacherId===timetableTeacherId && s.status!=='delayed_moved' && s.date.slice(0,7)===currentMonth
+      s.teacherId===timetableTeacherId && s.status!=='delayed_moved' && s.date.slice(0,7)===currentMonth && !ableHidden(data,s)
     );
     const byDate = {};
     sessions.forEach(s=>{ (byDate[s.date] = byDate[s.date] || []).push(s); });
@@ -1583,6 +1706,7 @@ function renderTimetable(root){
       let combined = [
         ...list.map(s=>({ type:'session', time:s.time, s })),
         ...blocks.map(b=>({ type:'block', time:b.startTime, b })),
+        ...ableOn(data, timetableTeacherId, dateStr).map(o=>({ type:'able', time:o.time, o })),
       ].sort((a,b)=>a.time.localeCompare(b.time));
       const ttHasRules = teacherHasRules(timetableTeacherId);
       const ttRange = ttHasRules ? workRangeOn(timetableTeacherId, dateStr) : null;
@@ -1595,7 +1719,7 @@ function renderTimetable(root){
         const usedHours = usedHoursFor(combined);
         const slotHours = ttRange ? ttRange.hours : FULL_SLOT_DISPLAY_HOURS;
         const emptySlots = slotHours
-          .filter(h=> dateStr>=todayStr() && (ttRange ? ['open','hold'].includes(slotStatus(timetableTeacherId, dateStr, h)) : !usedHours.has(h)))
+          .filter(h=> dateStr>=todayStr() && (ttRange ? ['open','hold'].includes(slotStatus(timetableTeacherId, dateStr, h)) : (!usedHours.has(h) && !ableBusy(data, timetableTeacherId, dateStr, h))))
           .map(h=>{ const hd = ttRange && holdHit(timetableTeacherId, dateStr, h); return { type:'empty', time: hh2(h), hold: hd ? hd.student : null }; });
         combined = [...combined, ...emptySlots].sort((a,b)=>a.time.localeCompare(b.time));
       }
@@ -1605,6 +1729,7 @@ function renderTimetable(root){
           if(item.type==='empty'){
             return item.hold ? `<div class="tt-cell empty-slot hold" title="${escapeHtml(item.hold)} 학생 연장 확인 중 (예약은 가능해요)">${item.time} 연장확인중</div>` : `<div class="tt-cell empty-slot">${item.time} 가능</div>`;
           }
+          if(item.type==='able'){ const o=item.o; return `<div class="tt-cell able${o.status==='noshow'?' noshow':''}" data-able-id="${o.id}" title="에이블 수업 (에이블에서 관리)">🎬 ${o.status==='noshow'?'당취 ':''}${o.time} ${escapeHtml(o.name)} ${o.rl}${o.dur>50?` ${o.dur}분`:''}${o.changed?' 🔁':''}</div>`; }
           if(item.type==='block'){
             const b = item.b;
             const timeLabel = b.startTime===b.endTime ? b.startTime : `${b.startTime}~${b.endTime}`;
@@ -1650,11 +1775,24 @@ function renderTimetable(root){
   root.querySelectorAll('.tt-cell[data-session-id]').forEach(cell=>{
     cell.onclick = ()=> openSessionQuickView(cell.dataset.sessionId);
   });
+  root.querySelectorAll('[data-able-id]').forEach(cell=>{ cell.onclick = ()=> openAbleView(cell.dataset.ableId); });
   if(!readOnly){
     root.querySelectorAll('.tt-cell.blocked[data-block-id]').forEach(cell=>{
       cell.onclick = ()=> openBlockDateQuickView(cell.dataset.blockId, cell.dataset.blockDate);
     });
   }
+}
+
+// 🎬 에이블 수업 보기 (고치기는 에이블에서만)
+function openAbleView(id){
+  const o = ableView(data).list.find(x=>x.id===id); if(!o) return;
+  const bd = document.getElementById('modalBackdrop');
+  document.getElementById('modalBody').innerHTML = `<h4>🎬 ${escapeHtml(o.name)}${o.rl?' · '+o.rl:''}${o.status==='noshow'?' <span class="noshow-tag">당취</span>':''}</h4>
+    <div class="muted">${fmtDate(o.date)} ${o.time}~${ableHM(o.end)} · ${teacherName(o.teacherId)} 강사${o.subj?' · '+escapeHtml(o.subj):''}</div><div class="divider"></div>
+    ${o.notes.trim()?`<div class="muted" style="font-weight:700; margin-bottom:4px">📝 이 날짜 메모</div><div style="white-space:pre-wrap; margin-bottom:10px">${escapeHtml(o.notes)}</div><div class="divider"></div>`:''}
+    <div>에이블 수업이에요. 일정변경·결제는 <b>에이블</b>에서 해주세요. 바꾸면 여기에 자동으로 반영돼요.</div>
+    <div class="row" style="justify-content:flex-end; margin-top:14px"><button class="btn secondary" id="mCancel">닫기</button></div>`;
+  bd.classList.add('show'); document.getElementById('mCancel').onclick = ()=> bd.classList.remove('show');
 }
 
 // Clicking a break/unavailable-time cell in the Timetable calendar opens this
@@ -1870,6 +2008,9 @@ function renderSessionRow(s){
   </tr>`;
 }
 
+function renderAbleRow(o){
+  return `<tr style="background:#F6F2FB"><td>${o.time}</td><td>🎬 ${escapeHtml(o.name)}</td><td>${escapeHtml(o.subj)}${o.notes.trim()?` <span title="${escapeHtml(o.notes)}" style="cursor:help">📝</span>`:''}</td><td>${o.rl}</td><td>${teacherName(o.teacherId)}</td><td>${o.status==='noshow'?'당취':o.status==='completed'?'완료':'예정'}</td>${isReadOnly()?'':'<td class="muted">에이블에서 관리</td>'}</tr>`;
+}
 function renderBlockRow(b, dateStr){
   normalizeBlock(b);
   const repeatNote = b.mode==='weekly' ? '매주 반복' : '기간 지정';
@@ -3539,7 +3680,8 @@ function kx(){
   const sig = ixSig(); if(_kx.sig===sig) return _kx;
   const map = new Map(), kinds = {};
   const sm = {}; (data.students||[]).forEach(s=> sm[s.id]=s);
-  (data.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved') return; const k = isRecurringStudent(sm[s.studentId]) ? 'act' : 'sp'; const key=s.teacherId+'|'+s.date; (map.get(key)||map.set(key,[]).get(key)).push({h:tH(s.time),k}); (kinds[s.teacherId]=kinds[s.teacherId]||new Set()).add(k); });
+  (data.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved' || ableHidden(data,s)) return; const k = isRecurringStudent(sm[s.studentId]) ? 'act' : 'sp'; const key=s.teacherId+'|'+s.date; (map.get(key)||map.set(key,[]).get(key)).push({h:tH(s.time),k}); (kinds[s.teacherId]=kinds[s.teacherId]||new Set()).add(k); });
+  ableView(data).list.forEach(o=>{ const key=o.teacherId+'|'+o.date; (map.get(key)||map.set(key,[]).get(key)).push({h:o.h,k:'act'}); (kinds[o.teacherId]=kinds[o.teacherId]||new Set()).add('act'); });
   _kx = { sig, map, dual: new Set(Object.keys(kinds).filter(t=>kinds[t].size>1)) }; return _kx;
 }
 const isDualT = t=> kx().dual.has(t);
@@ -3550,7 +3692,8 @@ function kindAt(t,d,h){ const c = classesOn(t,d).find(x=>Math.abs(x.h-h)<0.01); 
 function moveWarn(t,d,h,kind,len){
   if(!isDualT(t)) return '';
   const span = len===100 ? 2 : 1, pk = kindAt(t,d,h-1), nk = kindAt(t,d,h+span), w = [];
-  if(pk && pk!==kind) w.push('앞 '+KIND_KO[pk]); if(nk && nk!==kind) w.push('뒤 '+KIND_KO[nk]);
+  const an = kind==='sp' ? ableNear(data,t,d,h,len) : {};
+  if((pk && pk!==kind) || an.prev) w.push('앞 '+KIND_KO[pk&&pk!==kind?pk:'act']); if((nk && nk!==kind) || an.next) w.push('뒤 '+KIND_KO[nk&&nk!==kind?nk:'act']);
   return w.length ? `⚠️ 건물 이동 (${w.join('·')} 수업 바로 붙음)` : '';
 }
 // 고정 가능 줄은 수업이 있는 첫 주를 기준으로 앞뒤 수업을 보여줘요
@@ -3562,15 +3705,16 @@ function availKo(t,d,hours){
   const out = []; let last = null, prev = null;
   items.forEach(x=>{
     if(x.free){ const f=Math.floor(x.h), am=f<12, n=f<=12?f:f-12, m=x.h%1?' 30분':''; out.push(am!==last?`${am?'오전':'오후'} ${n}시${m}`:`${n}시${m}`); last=am; prev=null; }
-    else { const f=Math.floor(x.h), n=f<=12?f:f-12, m=x.h%1?' 30분':''; out.push(`${KIND_IC[x.k]}(${n}시${m})`); prev=x; }
+    else { const f=Math.floor(x.h), n=f<=12?f:f-12, mm=Math.round((x.h-f)*60), m=mm?` ${mm}분`:''; out.push(`${KIND_IC[x.k]}(${n}시${m})`); prev=x; }
   });
   return out.join(' ');
 }
-function ixSig(){ return (data.sessions||[]).length+'|'+(data.students||[]).length+'|'+(typeof lastLoadedAt!=='undefined'?lastLoadedAt:'')+'|'+todayStr(); }
+function ixSig(){ return (data.sessions||[]).length+'|'+(data.students||[]).length+'|'+(typeof lastLoadedAt!=='undefined'?lastLoadedAt:'')+'|'+todayStr()+'|'+ableView(data).sig; }
 function ix(){
   const sig = ixSig(); if(_ix.sig===sig) return _ix;
   const booked = new Map();
-  (data.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved') return; const k=s.teacherId+'|'+s.date; (booked.get(k)||booked.set(k,[]).get(k)).push(tH(s.time)); });
+  (data.sessions||[]).forEach(s=>{ if(s.status==='delayed_moved' || ableHidden(data,s)) return; const k=s.teacherId+'|'+s.date; (booked.get(k)||booked.set(k,[]).get(k)).push(tH(s.time)); });
+  ableView(data).list.forEach(o=>{ const k=o.teacherId+'|'+o.date; (booked.get(k)||booked.set(k,[]).get(k)).push(...ableStarts(o)); });
   _ix = { sig, booked, holds: buildHolds(data, todayStr()) };
   return _ix;
 }
@@ -4250,6 +4394,7 @@ async function pushBookingCard(card){
   }catch(e){ console.warn('알림 보내기 실패', e); }
 }
 
+ablePoll(supabaseClient, { ready:()=>!!lastLoadedAt && (adminAuthenticated || !!LINK_TEACHER_ID), data:()=>data, bar:()=>ableWarnBar(currentRole==='admin' || ABLE_SHARED.includes(teacherName(currentRole)), data, true), draw:()=>render() });
 loadData();
 </script>
 </body>
